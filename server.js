@@ -38,7 +38,7 @@ const servidor = http.createServer(async (req, res) => {
 
   let archivo = path.join(PUBLICO, url.pathname === "/" ? "index.html" : url.pathname);
   if (!archivo.startsWith(PUBLICO)) return res.status(403).end();
-  if (!path.extname(archivo)) archivo += ".html";
+  if (!path.extname(archivo) && !fs.existsSync(archivo)) archivo += ".html";
   fs.readFile(archivo, (err, datos) => {
     if (err) return res.status(404).end("No encontrado");
     res.setHeader("Content-Type", TIPOS[path.extname(archivo)] || "application/octet-stream");
@@ -50,6 +50,5 @@ const PUERTO = Number(process.env.PORT) || 3000;
 servidor.listen(PUERTO, () => {
   console.log(`Memoria del cuarto en http://localhost:${PUERTO}`);
   console.log(`  Asistente: /      Cámara: /camara`);
-  if (process.env.DEMO === "1") console.log("  MODO DEMO: no se llama a la IA.");
   if (!process.env.APP_TOKEN) console.log("  Aviso: sin APP_TOKEN la API está abierta. Ponlo en .env.");
 });

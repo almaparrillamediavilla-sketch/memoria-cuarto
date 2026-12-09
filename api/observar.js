@@ -1,35 +1,27 @@
-// POST /api/observar  { imagen: "<jpeg en base64>", motivo: "movimiento" | "rutina" }
-import { autorizado, ahoraLegible } from "../lib/auth.js";
-import { describirFoto } from "../lib/claude.js";
+// POST /api/observar  { objetos: [{ nombre, ubicacion }], motivo }
+// El móvil del cuarto detecta los objetos él mismo; aquí solo se comparan y se apuntan.
+import { autorizado } from "../lib/auth.js";
+import { compararInventarios } from "../lib/cerebro.js";
 import { guardarObservacion, ultimasObservaciones } from "../lib/store.js";
-
-export const config = { maxDuration: 60 };
 
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Usa POST" });
   if (!autorizado(req, res)) return;
   try {
-    const { imagen, motivo = "movimiento" } = req.body || {};
-    if (!imagen) return res.status(400).json({ error: "Falta la imagen" });
-    const jpegBase64 = imagen.replace(/^data:image\/\w+;base64,/, "");
+    const { objetos = [], motivo = "movimiento" } = req.body || {};
+    if (!Array.isArray(objetos)) return res.status(400).json({ error: "objetos debe ser una lista" });
+    const limpios = objetos.slice(0, 50).map((o) => ({ nombre: String(o.nombre).slice(0, 60), ubicacion: String(o.ubicacion).slice(0, 100) }));
 
-    const recientes = await ultimasObservaciones(400);
-    const anterior = recientes.findLast((o) => o.motivo !== "contado");
-    const notas = recientes.filter((o) => o.motivo === "contado").slice(-20).map((o) => o.resumen);
-    const obs = await describirFoto({
-      jpegBase64,
-      inventarioAnterior: anterior?.objetos,
-      notas,
-      ahora: ahoraLegible(),
-    });
+    const anterior = (await ultimasObservaciones(200)).findLast((o) => o.motivo !== "contado");
+    const cambios = compararInventarios(anterior?.objetos, limpios);
+    const resumen = limpios.length
+      ? `Veo ${limpios.map((o) => `${o.nombre} ${o.ubicacion}`).join(", ")}.`
+      : "No reconozco ningún objeto.";
 
-    // Solo se apunta en el diario si algo ha cambiado (o es la primera vez).
-    // La foto NO se guarda nunca: solo el texto.
-    const guardada = obs.hay_cambios || !anterior;
-    if (guardada) {
-      await guardarObservacion({ motivo, resumen: obs.resumen, cambios: obs.cambios, objetos: obs.objetos });
-    }
-    res.status(200).json({ guardada, ...obs });
+    // Solo se apunta si algo ha cambiado (o es la primera vez).
+    const guardada = cambios.length > 0 || !anterior;
+    if (guardada) await guardarObservacion({ motivo, resumen, cambios, objetos: limpios });
+    res.status(200).json({ guardada, resumen, cambios });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });

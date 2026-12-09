@@ -1,4 +1,5 @@
 import { $, api, hablar, Reconocimiento, normalizar } from "/comun.js";
+import { OBJETOS } from "/objetos.js";
 
 // ---------- Ajustes ----------
 const CADA_MS = 1000;               // cada cuánto se compara la imagen
@@ -7,12 +8,14 @@ const UMBRAL_ZONA = 0.02;           // % de píxeles cambiados para contar como 
 const QUIETO_MS = 5000;             // espera a que la escena esté quieta antes de mirar
 const MIN_ENTRE_FOTOS_MS = 30_000;  // no mandar más de una foto cada 30 s
 const RUTINA_MS = 30 * 60_000;      // una foto cada 30 min aunque no pase nada
-const ANCHO_FOTO = 1024;
+const CONFIANZA = 0.5;              // seguridad mínima del detector (0-1)
 
 const video = $("#video");
 const peq = Object.assign(document.createElement("canvas"), { width: 64, height: 48 });
 const ctxPeq = peq.getContext("2d", { willReadFrequently: true });
-const grande = document.createElement("canvas");
+const capa = $("#capa");
+const ctxCapa = capa.getContext("2d");
+let detector = null;
 
 let anterior = null, ultimoMovimiento = 0, pendiente = false, ultimoEnvio = 0, enviando = false;
 
@@ -88,29 +91,118 @@ function comprobar() {
   else if (!pendiente && !enviando) cam("Vigilando");
 }
 
-function capturar() {
-  grande.width = ANCHO_FOTO;
-  grande.height = Math.round(ANCHO_FOTO * video.videoHeight / video.videoWidth);
-  grande.getContext("2d").drawImage(video, 0, 0, grande.width, grande.height);
-  return grande.toDataURL("image/jpeg", 0.75);
+// ---------- Detección de objetos (en el propio móvil, gratis) ----------
+async function cargarDetector() {
+  cam("Cargando detector de objetos…", "escucha");
+  await tf.ready();
+  detector = await cocoSsd.load({ base: "lite_mobilenet_v2", modelUrl: "/vendor/ssdlite/model.json" });
+}
+
+// Zonas que dibujas sobre la imagen: [{ nombre: "la mesilla", x, y, w, h }] en proporción 0-1
+const zonas = () => JSON.parse(localStorage.getItem("zonas") || "[]");
+
+function ubicacion(caja) {
+  const [x, y, w, h] = caja;
+  const cx = (x + w / 2) / video.videoWidth, cy = (y + h / 2) / video.videoHeight;
+  const dentro = zonas().filter((z) => cx >= z.x && cx <= z.x + z.w && cy >= z.y && cy <= z.y + z.h)
+    .sort((a, b) => a.w * a.h - b.w * b.h);
+  if (dentro.length) return `en ${dentro[0].nombre}`;
+  const v = cy < 0.34 ? "arriba" : cy > 0.66 ? "abajo" : "";
+  const hz = cx < 0.34 ? "a la izquierda" : cx > 0.66 ? "a la derecha" : "";
+  return v || hz ? `${v}${v && hz ? " " : ""}${hz} de la imagen` : "en el centro de la imagen";
+}
+
+async function detectarUnaVez() {
+  const res = await detector.detect(video, 20, CONFIANZA);
+  return res.filter((d) => OBJETOS[d.class]).map((d) => ({ nombre: OBJETOS[d.class], ubicacion: ubicacion(d.bbox), bbox: d.bbox }));
+}
+
+// Mira 3 veces seguidas y se queda con lo que aparece al menos 2 veces (evita fallos sueltos).
+async function detectarEstable() {
+  const vistas = [];
+  for (let i = 0; i < 3; i++) {
+    vistas.push(await detectarUnaVez());
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  const cuenta = new Map();
+  for (const v of vistas) for (const k of new Set(v.map((o) => o.nombre + "|" + o.ubicacion))) cuenta.set(k, (cuenta.get(k) || 0) + 1);
+  const ultima = vistas.at(-1);
+  return [...cuenta].filter(([, n]) => n >= 2).map(([k]) => {
+    const [nombre, ubic] = k.split("|");
+    return ultima.find((o) => o.nombre === nombre && o.ubicacion === ubic) || { nombre, ubicacion: ubic, bbox: null };
+  });
+}
+
+function dibujar(objetos = []) {
+  capa.width = video.videoWidth; capa.height = video.videoHeight;
+  ctxCapa.clearRect(0, 0, capa.width, capa.height);
+  ctxCapa.lineWidth = Math.max(2, capa.width / 300);
+  ctxCapa.font = `${Math.max(14, capa.width / 40)}px system-ui`;
+  for (const z of zonas()) {
+    ctxCapa.strokeStyle = "#ffb86b"; ctxCapa.setLineDash([8, 6]);
+    ctxCapa.strokeRect(z.x * capa.width, z.y * capa.height, z.w * capa.width, z.h * capa.height);
+    ctxCapa.fillStyle = "#ffb86b"; ctxCapa.fillText(z.nombre, z.x * capa.width + 6, z.y * capa.height + 20);
+  }
+  ctxCapa.setLineDash([]);
+  for (const o of objetos) {
+    if (!o.bbox) continue;
+    const [x, y, w, h] = o.bbox;
+    ctxCapa.strokeStyle = "#7cc4ff"; ctxCapa.strokeRect(x, y, w, h);
+    ctxCapa.fillStyle = "#7cc4ff"; ctxCapa.fillText(o.nombre, x + 4, y + h - 6);
+  }
 }
 
 async function mirar(motivo) {
-  if (enviando || !video.videoWidth) return;
+  if (enviando || !video.videoWidth || !detector || dibujandoZona) return;
   enviando = true; pendiente = false; ultimoEnvio = Date.now();
   cam("Mirando…", "escucha");
   try {
-    const r = await api("/api/observar", { imagen: capturar(), motivo });
+    const objetos = await detectarEstable();
+    dibujar(objetos);
+    const r = await api("/api/observar", { motivo, objetos: objetos.map(({ nombre, ubicacion }) => ({ nombre, ubicacion })) });
     const hora = new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
     $("#ultimo").textContent = `${hora} · ${r.guardada ? "Apuntado" : "Sin cambios"} · ${r.resumen}`;
     cam("Vigilando");
   } catch (e) {
     $("#ultimo").textContent = "⚠️ " + e.message;
-    cam("Error al enviar", "alerta");
+    cam("Error", "alerta");
   } finally {
     enviando = false;
   }
 }
+
+// ---------- Zonas: arrastra un rectángulo sobre la imagen y ponle nombre ----------
+let dibujandoZona = false, inicioZona = null;
+function puntoRelativo(e) {
+  const r = capa.getBoundingClientRect();
+  return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+}
+$("#zonasBtn").onclick = () => {
+  dibujandoZona = !dibujandoZona;
+  $("#zonasBtn").textContent = dibujandoZona ? "Terminar zonas" : "Zonas";
+  $("#ayudaZonas").hidden = !dibujandoZona;
+  capa.style.pointerEvents = dibujandoZona ? "auto" : "none";
+  dibujar();
+};
+$("#borrarZonas").onclick = () => { if (confirm("¿Borrar todas las zonas?")) { localStorage.removeItem("zonas"); dibujar(); } };
+capa.addEventListener("pointerdown", (e) => { if (dibujandoZona) inicioZona = puntoRelativo(e); });
+capa.addEventListener("pointermove", (e) => {
+  if (!inicioZona) return;
+  const p = puntoRelativo(e);
+  dibujar();
+  ctxCapa.strokeStyle = "#ffb86b";
+  ctxCapa.strokeRect(inicioZona.x * capa.width, inicioZona.y * capa.height, (p.x - inicioZona.x) * capa.width, (p.y - inicioZona.y) * capa.height);
+});
+capa.addEventListener("pointerup", (e) => {
+  if (!inicioZona) return;
+  const p = puntoRelativo(e), a = inicioZona;
+  inicioZona = null;
+  const z = { x: Math.min(a.x, p.x), y: Math.min(a.y, p.y), w: Math.abs(p.x - a.x), h: Math.abs(p.y - a.y) };
+  if (z.w < 0.03 || z.h < 0.03) return dibujar();
+  let nombre = prompt('Nombre de la zona, con artículo (p. ej. "la mesilla", "el escritorio"):');
+  if (nombre?.trim()) localStorage.setItem("zonas", JSON.stringify([...zonas(), { nombre: nombre.trim(), ...z }]));
+  dibujar();
+});
 
 // ---------- Palabra de activación y voz ----------
 // Con PICOVOICE_ACCESS_KEY: Porcupine detecta la palabra (sin internet, sin pitidos),
@@ -249,8 +341,7 @@ async function hablarConAsistente(texto) {
   $("#respuesta").textContent = `«${texto}»`;
   let respuesta;
   try {
-    const imagen = video.videoWidth ? capturar() : undefined; // por si le estás enseñando algo
-    const r = await api("/api/hablar", { texto, imagen });
+    const r = await api("/api/hablar", { texto });
     respuesta = r.respuesta;
     if (r.tipo === "nota") $("#ultimo").textContent = "📝 Apuntado lo que me has contado";
   } catch (e) {
@@ -268,11 +359,13 @@ $("#empezar").onclick = async () => {
   $("#empezar").disabled = true;
   try {
     await mantenerEncendida();
+    await cargarDetector();
     await iniciarCamara();
+    dibujar();
     $("#fotoYa").disabled = $("#apagarPantalla").disabled = false;
     $("#config").hidden = true;
   } catch (e) {
-    cam("No hay acceso a la cámara: " + e.message, "alerta");
+    cam("No se pudo arrancar: " + e.message, "alerta");
     $("#empezar").disabled = false;
     return;
   }
