@@ -1,5 +1,6 @@
 import { $, api, hablar, Reconocimiento, normalizar } from "/comun.js";
 import { OBJETOS } from "/objetos.js";
+import * as V from "/vision.js";
 
 // ---------- Ajustes ----------
 const CADA_MS = 1000;               // cada cuánto se compara la imagen
@@ -18,6 +19,10 @@ const ctxCapa = capa.getContext("2d");
 let detector = null;
 
 let anterior = null, ultimoMovimiento = 0, pendiente = false, ultimoEnvio = 0, enviando = false;
+let vision = false, aprendiendo = false;          // ¿MobileNet cargado? ¿estoy aprendiendo un objeto?
+let grisReferencia = null;                        // la escena (en pequeño) en el último vistazo
+const fotoRef = document.createElement("canvas"); // y en grande, para comparar el antes y el después
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
 $("#palabra").value = localStorage.getItem("palabra") || "oye casa";
 $("#conVoz").checked = localStorage.getItem("conVoz") !== "0";
@@ -65,12 +70,17 @@ setInterval(() => {
   if (congelado >= 3) { congelado = 0; video.srcObject.getTracks().forEach((t) => t.stop()); reabrirCamara(); }
 }, 20_000);
 
-function comprobar() {
-  if (!video.videoWidth) return;
+function leerGris() {
   ctxPeq.drawImage(video, 0, 0, 64, 48);
   const px = ctxPeq.getImageData(0, 0, 64, 48).data;
   const gris = new Uint8Array(64 * 48);
   for (let i = 0; i < gris.length; i++) gris[i] = (px[i * 4] * 3 + px[i * 4 + 1] * 6 + px[i * 4 + 2]) / 10;
+  return gris;
+}
+
+function comprobar() {
+  if (!video.videoWidth || aprendiendo) return;
+  const gris = leerGris();
 
   const ahora = Date.now();
   if (anterior) {
@@ -97,6 +107,25 @@ async function cargarDetector() {
   await tf.ready();
   // El modelo (unos 18 MB) se descarga de Google la primera vez y queda en caché.
   detector = await cocoSsd.load({ base: "lite_mobilenet_v2" });
+  // Segundo modelo (MobileNet, ~5 MB) para aprender tus propios objetos.
+  cam("Cargando memoria de tus objetos…", "escucha");
+  try {
+    await V.cargarExtractor();
+    vision = true;
+    await cargarConocidos();
+    setInterval(cargarConocidos, 10 * 60_000); // por si contestas desde el otro móvil
+  } catch (e) {
+    console.error(e);
+    $("#ultimo").textContent = "⚠️ No pude cargar el aprendizaje de objetos: " + e.message;
+  }
+}
+
+async function cargarConocidos() {
+  try {
+    V.ponerClases((await api("/api/aprendidos")).objetos);
+    const nombres = V.nombresConocidos();
+    $("#conocidos").textContent = nombres.length ? `Objetos que me has enseñado: ${nombres.join(", ")}` : "";
+  } catch (e) { console.warn(e); }
 }
 
 // Zonas que dibujas sobre la imagen: [{ nombre: "la mesilla", x, y, w, h }] en proporción 0-1
@@ -148,21 +177,128 @@ function dibujar(objetos = []) {
   for (const o of objetos) {
     if (!o.bbox) continue;
     const [x, y, w, h] = o.bbox;
-    ctxCapa.strokeStyle = "#7cc4ff"; ctxCapa.strokeRect(x, y, w, h);
-    ctxCapa.fillStyle = "#7cc4ff"; ctxCapa.fillText(o.nombre, x + 4, y + h - 6);
+    const color = o.nuevo ? "#ff7ca8" : o.propio ? "#6ee7a8" : "#7cc4ff";
+    ctxCapa.strokeStyle = color; ctxCapa.strokeRect(x, y, w, h);
+    ctxCapa.fillStyle = color; ctxCapa.fillText(o.nombre, x + 4, y + h - 6);
   }
 }
 
+// ---------- Tus objetos: buscarlos por la imagen ----------
+async function buscarPropios() {
+  const lienzos = V.ventanas(video.videoWidth, video.videoHeight, zonas()).map((v) => V.recortar(video, v));
+  const hs = await V.huellas(lienzos);
+  const mejores = new Map();
+  hs.forEach((h, i) => {
+    const c = V.clasificar(h);
+    if (V.esSeguro(c) && !(mejores.get(c.nombre)?.sim >= c.sim)) mejores.set(c.nombre, { sim: c.sim, bbox: lienzos[i].region });
+  });
+  return [...mejores].map(([nombre, { bbox }]) => ({ nombre, ubicacion: ubicacion(bbox), bbox, propio: true }));
+}
+
+// ---------- Cosas nuevas: ¿qué ha cambiado desde el último vistazo que no sepa qué es? ----------
+// Busca manchas de cambio en la imagen pequeña (64×48) y devuelve sus cajas en píxeles del vídeo.
+function regionesCambiadas(gris, ref) {
+  const W = 64, H = 48, marca = new Uint8Array(W * H);
+  let total = 0;
+  for (let i = 0; i < W * H; i++) if (Math.abs(gris[i] - ref[i]) > UMBRAL_PIXEL) { marca[i] = 1; total++; }
+  if (total / (W * H) > 0.4) return []; // ha cambiado casi todo: luz encendida/apagada, no un objeto
+  const ancha = new Uint8Array(W * H);  // engorda un poco las manchas para unir trozos
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (!marca[y * W + x]) continue;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const yy = y + dy, xx = x + dx;
+      if (yy >= 0 && yy < H && xx >= 0 && xx < W) ancha[yy * W + xx] = 1;
+    }
+  }
+  const visto = new Uint8Array(W * H), manchas = [];
+  for (let i = 0; i < W * H; i++) {
+    if (!ancha[i] || visto[i]) continue;
+    let x0 = 99, y0 = 99, x1 = -1, y1 = -1, n = 0;
+    const cola = [i]; visto[i] = 1;
+    while (cola.length) {
+      const j = cola.pop(), x = j % W, y = (j / W) | 0;
+      n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      for (const k of [j - 1, j + 1, j - W, j + W]) {
+        if (k < 0 || k >= W * H || visto[k] || !ancha[k] || (Math.abs((k % W) - x) > 1)) continue;
+        visto[k] = 1; cola.push(k);
+      }
+    }
+    const area = (x1 - x0 + 1) * (y1 - y0 + 1);
+    if (n >= 8 && area / (W * H) <= 0.35) manchas.push({ n, caja: [x0, y0, x1 - x0 + 1, y1 - y0 + 1] });
+  }
+  const sx = video.videoWidth / W, sy = video.videoHeight / H;
+  return manchas.sort((a, b) => b.n - a.n).slice(0, 3).map(({ caja: [x, y, w, h] }) => {
+    const m = 0.15; // un poco de margen alrededor
+    return [(x - w * m) * sx, (y - h * m) * sy, w * (1 + 2 * m) * sx, h * (1 + 2 * m) * sy];
+  });
+}
+
+const solape = ([ax, ay, aw, ah], [bx, by, bw, bh]) => {
+  const w = Math.min(ax + aw, bx + bw) - Math.max(ax, bx), h = Math.min(ay + ah, by + bh) - Math.max(ay, by);
+  return w > 0 && h > 0 ? (w * h) / (aw * ah) : 0;
+};
+const recientes = []; // huellas de lo último que he preguntado, para no repetir
+
+async function buscarDesconocidos(crudo, propios) {
+  const regiones = regionesCambiadas(leerGris(), grisReferencia);
+  const explicadas = [...crudo.map((d) => d.bbox), ...propios.map((p) => p.bbox)];
+  const nuevos = [], vistos = [];
+  for (const r of regiones) {
+    if (explicadas.some((b) => solape(r, b) > 0.4 || solape(b, r) > 0.6)) continue; // ya sé qué es
+    const ahora = V.recortar(video, r), antes = V.recortar(fotoRef, r);
+    const [ha, hb] = await V.huellas([ahora, antes]);
+    const ca = V.clasificar(ha), cb = V.clasificar(hb);
+    if (V.esSeguro(ca)) { vistos.push({ nombre: ca.nombre, ubicacion: ubicacion(r), bbox: ahora.region, propio: true }); continue; }
+    if (ca.fondo >= V.SEGURO) continue;                 // es el fondo de siempre
+    if (V.esSeguro(cb)) continue;                       // se ha ido algo que conozco; ya lo notará el inventario
+    if (V.parecidoA(ha, [hb]) > 0.93) continue;         // apenas ha cambiado (sombras, reflejos)
+    if (V.parecidoA(ha, recientes) > 0.92) continue;    // ya te lo he preguntado
+    recientes.push(ha); if (recientes.length > 30) recientes.shift();
+    nuevos.push({
+      nombre: "¿?", bbox: ahora.region, nuevo: true, ubicacion: ubicacion(r),
+      recorte: V.recortar(video, r, 160).toDataURL("image/jpeg", 0.7),
+      embedding: V.codificar(ha),
+      sugerencia: ca.nombre && ca.sim >= V.DUDA ? ca.nombre : null,
+    });
+    if (nuevos.length >= 2) break;
+  }
+  return { nuevos, vistos };
+}
+
+function guardarReferencia() {
+  grisReferencia = leerGris();
+  fotoRef.width = video.videoWidth; fotoRef.height = video.videoHeight;
+  fotoRef.getContext("2d").drawImage(video, 0, 0);
+}
+
 async function mirar(motivo) {
-  if (enviando || !video.videoWidth || !detector || dibujandoZona) return;
+  if (enviando || aprendiendo || !video.videoWidth || !detector || dibujandoZona) return;
   enviando = true; pendiente = false; ultimoEnvio = Date.now();
   cam("Mirando…", "escucha");
   try {
     const objetos = await detectarEstable();
-    dibujar(objetos);
-    const r = await api("/api/observar", { motivo, objetos: objetos.map(({ nombre, ubicacion }) => ({ nombre, ubicacion })) });
+    let propios = [], nuevos = [];
+    if (vision) {
+      const crudo = await detector.detect(video, 30, 0.35);
+      if (V.conoceAlgo()) propios = await buscarPropios();
+      // Nunca se suben recortes si hay una persona en la imagen.
+      if (grisReferencia && !crudo.some((d) => d.class === "person")) {
+        const r = await buscarDesconocidos(crudo, propios);
+        nuevos = r.nuevos;
+        for (const v of r.vistos) if (!propios.some((p) => p.nombre === v.nombre)) propios.push(v);
+      }
+    }
+    const todos = [...objetos, ...propios.filter((p) => !objetos.some((o) => o.nombre === p.nombre))];
+    dibujar([...todos, ...nuevos]);
+    const r = await api("/api/observar", { motivo, objetos: todos.map(({ nombre, ubicacion }) => ({ nombre, ubicacion })) });
+    let guardados = 0;
+    for (const { ubicacion, recorte, embedding, sugerencia } of nuevos) {
+      try { if ((await api("/api/desconocidos", { nuevo: { ubicacion, recorte, embedding, sugerencia } })).guardado) guardados++; } catch (e) { console.warn(e); }
+    }
+    guardarReferencia();
     const hora = new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
-    $("#ultimo").textContent = `${hora} · ${r.guardada ? "Apuntado" : "Sin cambios"} · ${r.resumen}`;
+    $("#ultimo").textContent = `${hora} · ${r.guardada ? "Apuntado" : "Sin cambios"} · ${r.resumen}` +
+      (guardados ? ` · ${guardados === 1 ? "Algo nuevo" : guardados + " cosas nuevas"} que no conozco: te preguntaré.` : "");
     cam("Vigilando");
   } catch (e) {
     $("#ultimo").textContent = "⚠️ " + e.message;
@@ -209,7 +345,7 @@ capa.addEventListener("pointerup", (e) => {
 // Con PICOVOICE_ACCESS_KEY: Porcupine detecta la palabra (sin internet, sin pitidos),
 // y luego Chrome transcribe solo la frase que dices después.
 // Sin ella: Chrome escucha todo el rato y busca la palabra en el texto (plan B).
-let ctxAudio, nombrePalabra = "", ocupado = false, porcupine = null;
+let ctxAudio, nombrePalabra = "", ocupado = false, porcupine = null, recPrincipal = null;
 function pitido(frec = 880) {
   ctxAudio ??= new AudioContext();
   const o = ctxAudio.createOscillator(), g = ctxAudio.createGain();
@@ -291,7 +427,7 @@ function iniciarChrome() {
   nombrePalabra = $("#palabra").value.trim() || "oye casa";
   const palabra = normalizar(nombrePalabra);
   $("#modoVoz").textContent = `Reconocimiento de Chrome · palabra: ${nombrePalabra}`;
-  const rec = new Reconocimiento();
+  const rec = (recPrincipal = new Reconocimiento());
   rec.lang = "es-ES";
   rec.continuous = true;
   rec.interimResults = false;
@@ -339,6 +475,9 @@ function iniciarChrome() {
 
 // --- Hablar con el asistente (pregunta o algo que le cuentas/enseñas) ---
 async function hablarConAsistente(texto) {
+  const t = normalizar(texto);
+  if (/^(aprende|aprender|memoriza|ensena|enseno|te enseno|te voy a ensenar)\b/.test(t)) return ensenar(quitarDelante(texto));
+  if (/que has visto (de )?nuevo|cosas nuevas|que no conoces|tienes (alguna )?pregunta|preguntame/.test(t)) return preguntarPendientes(3, true);
   pitido(660);
   voz("Pensando…", "escucha");
   $("#respuesta").textContent = `«${texto}»`;
@@ -353,6 +492,134 @@ async function hablarConAsistente(texto) {
   $("#respuesta").textContent = `«${texto}»\n\n${respuesta}`;
   voz("Hablando…", "escucha");
   await hablar(respuesta);
+  await preguntarPendientes(1, false); // aprovecha para preguntarte algo nuevo que haya visto
+}
+
+// ---------- Conversaciones: enseñar objetos y contestar sus dudas ----------
+async function decir(texto) {
+  $("#respuesta").textContent = texto;
+  voz("Hablando…", "escucha");
+  await hablar(texto);
+}
+async function preguntar(texto) {
+  await decir(texto);
+  pitido();
+  voz("Te escucho…", "escucha");
+  await esperar(250);
+  const resp = await escucharUnaFrase();
+  if (resp) $("#respuesta").textContent = `${texto}\n\n«${resp}»`;
+  return resp;
+}
+
+// Quita las palabras de relleno del principio: "se llama mis llaves" → "mis llaves"
+const RELLENO = new Set("aprende aprender memoriza ensena enseno te voy a esto este objeto cosa que es son se llama llamo llamalo como pues vale bueno".split(" "));
+function quitarDelante(texto) {
+  const pal = (texto || "").replace(/[¿?¡!.,;:«»"]/g, " ").split(/\s+/).filter(Boolean);
+  let i = 0;
+  while (i < pal.length && RELLENO.has(normalizar(pal[i]))) i++;
+  return pal.slice(i).join(" ").toLowerCase().slice(0, 40);
+}
+
+// Un cuadrado en el centro de la imagen (fracción f del lado corto)
+function centro(f) {
+  const W = video.videoWidth, H = video.videoHeight, l = Math.min(W, H) * f;
+  return [(W - l) / 2, (H - l) / 2, l, l];
+}
+
+async function ensenar(nombre = "") {
+  if (!vision) return decir("Todavía no he cargado la memoria de objetos. Espera un poco o recarga la página.");
+  aprendiendo = true;
+  try {
+    await decir("Pon el objeto delante de la cámara, bien cerca, y déjalo quieto un momento.");
+    await esperar(1500);
+    let texto = "";
+    if (!nombre) {
+      voz("Leyendo si lleva algo escrito…", "escucha");
+      texto = await V.leerTexto(V.recortar(video, centro(0.8), 800));
+      const resp = await preguntar(texto
+        ? `Pone «${texto}». ¿Cómo se llama este objeto? Si quieres que lo llame así, di «sí».`
+        : "¿Cómo se llama este objeto?");
+      const n = normalizar(resp);
+      if (texto && (!n || /^(si|vale|eso|asi|lo que pone|ese|perfecto)\b/.test(n))) nombre = texto.toLowerCase();
+      else nombre = quitarDelante(resp);
+      // "sí", "vale"… no son nombres: pregunta otra vez
+      if (/^(si|no|vale|ok|bueno|eso|nada)$/.test(normalizar(nombre))) nombre = quitarDelante(await preguntar("Dime solo el nombre, por ejemplo: mis llaves."));
+    }
+    if (!nombre) return decir("No te he entendido el nombre. Lo dejamos para otro momento.");
+    await decir(`Vale: ${nombre}. Ahora gíralo despacio delante de la cámara.`);
+    const lienzos = [];
+    for (let i = 0; i < 10; i++) {
+      lienzos.push(V.recortar(video, centro(0.75)), V.recortar(video, centro(0.5)));
+      voz(`Mirando… ${i + 1}/10`, "escucha");
+      await esperar(450);
+    }
+    voz("Aprendiendo…", "escucha");
+    const hs = await V.huellas(lienzos);
+    const r = await api("/api/aprendidos", { nombre, ejemplos: hs.map(V.codificar), texto: texto || null });
+    await cargarConocidos();
+    await decir(`¡Aprendido! Ya sé cómo es ${r.nombre}. Cuando lo vea por la habitación me acordaré de dónde está, y si dudo, te preguntaré.`);
+  } catch (e) {
+    await decir("Algo ha fallado al aprender: " + e.message);
+  } finally {
+    aprendiendo = false;
+    anterior = null;
+    guardarReferencia(); // que no confunda tu mano con un objeto nuevo
+  }
+}
+
+const IGNORAR = "__ignorar__";
+let ultimaPregunta = 0;
+
+// Te pregunta por las cosas nuevas que ha visto. Sin pedírselo, como mucho una vez cada 10 minutos.
+async function preguntarPendientes(max = 1, explicito = false) {
+  if (!explicito && Date.now() - ultimaPregunta < 10 * 60_000) return;
+  let pendientes = [];
+  try { ({ pendientes } = await api("/api/desconocidos")); } catch { return; }
+  if (!pendientes.length) { if (explicito) await decir("No tengo nada nuevo que preguntarte."); return; }
+  ultimaPregunta = Date.now();
+  try {
+    for (const p of pendientes.slice(0, max)) {
+      $("#duda").hidden = false;
+      $("#dudaImg").src = p.recorte;
+      const inicio = explicito ? "" : "Por cierto, ";
+      let resp = await preguntar(p.sugerencia
+        ? `${inicio}${p.ubicacion} he visto algo que se parece a ${p.sugerencia}. ¿Es eso?`
+        : `${inicio}he visto algo nuevo ${p.ubicacion}. Te lo enseño en pantalla. ¿Qué es? Si no es nada, di «nada».`);
+      let n = normalizar(resp), respuesta = null;
+      if (!n) { await decir("Vale, te lo pregunto en otro momento."); break; }
+      if (/^(olvidalo|da igual|ignoralo|dejalo|paso)\b/.test(n)) respuesta = IGNORAR;
+      else if (/^(nada|no es nada|no hay nada|nada importante)\b/.test(n)) respuesta = V.FONDO;
+      else if (p.sugerencia && /^(si|eso es|correcto|exacto|efectivamente)\b/.test(n)) respuesta = p.sugerencia;
+      else if (p.sugerencia && /^no\b/.test(n) && n.split(" ").length <= 2) {
+        resp = await preguntar("¿Qué es entonces?");
+        n = normalizar(resp);
+        respuesta = !n ? null : /^(nada|no es nada)\b/.test(n) ? V.FONDO : quitarDelante(resp);
+      } else respuesta = quitarDelante(resp.replace(/^\s*no[,\s]+/i, ""));
+      if (!respuesta) break;
+      const r = await api("/api/desconocidos", { id: p.id, respuesta });
+      if (respuesta !== IGNORAR) await cargarConocidos();
+      await decir(r.mensaje);
+    }
+  } finally {
+    $("#duda").hidden = true;
+  }
+}
+
+// Para los botones: libera el micrófono de la palabra de activación mientras dura la conversación.
+async function conMicro(fn) {
+  if (ocupado) return;
+  ocupado = true;
+  try {
+    if (porcupine) await WebVoiceProcessor.WebVoiceProcessor.unsubscribe(porcupine);
+    else if (recPrincipal) recPrincipal.stop();
+    await esperar(300);
+    await fn();
+  } finally {
+    if (porcupine) await WebVoiceProcessor.WebVoiceProcessor.subscribe(porcupine);
+    ocupado = false;
+    if (recPrincipal) try { recPrincipal.start(); } catch {}
+    if (nombrePalabra) esperandoPalabra(); else voz("Voz apagada", "");
+  }
 }
 
 // ---------- Arranque ----------
@@ -365,7 +632,7 @@ $("#empezar").onclick = async () => {
     await cargarDetector();
     await iniciarCamara();
     dibujar();
-    $("#fotoYa").disabled = $("#apagarPantalla").disabled = false;
+    $("#fotoYa").disabled = $("#apagarPantalla").disabled = $("#ensenar").disabled = $("#novedades").disabled = false;
     $("#config").hidden = true;
   } catch (e) {
     cam("No se pudo arrancar: " + e.message, "alerta");
@@ -378,5 +645,7 @@ $("#empezar").onclick = async () => {
   }
 };
 $("#fotoYa").onclick = () => mirar("manual");
+$("#ensenar").onclick = () => conMicro(() => ensenar());
+$("#novedades").onclick = () => conMicro(() => preguntarPendientes(5, true));
 $("#apagarPantalla").onclick = () => ($("#negro").style.display = "flex");
 $("#negro").onclick = () => ($("#negro").style.display = "none");

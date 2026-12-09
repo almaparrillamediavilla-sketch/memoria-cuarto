@@ -24,12 +24,24 @@
     <label><input id="leer" type="checkbox"> Leer la respuesta en voz alta</label>
   </section>
 
+  <section class="panel" id="panelDudas" hidden>
+    <strong>Cosas que no conozco</strong>
+    <p class="mini" style="margin:4px 0 10px">La cámara ha visto esto y no sabe qué es. Cada respuesta le enseña a reconocerlo.</p>
+    <div id="dudas"></div>
+  </section>
+
   <section class="panel">
     <div class="fila" style="justify-content:space-between;margin-bottom:8px">
       <strong>Lo último que ha visto</strong>
       <button id="recargar" class="sec" type="button">Actualizar</button>
     </div>
     <ul id="diario" class="diario"><li class="mini">Cargando…</li></ul>
+  </section>
+
+  <section class="panel">
+    <strong>Objetos que le has enseñado</strong>
+    <p class="mini" style="margin:4px 0 8px">Para enseñarle uno nuevo, ponlo delante del móvil de la habitación y di «oye casa, aprende esto».</p>
+    <div id="conocidos" class="chips"><span class="mini">Cargando…</span></div>
   </section>
 </main>
 <script type="module">
@@ -73,15 +85,87 @@ async function cargarDiario() {
   try {
     const { observaciones } = await api("/api/diario?limite=30");
     $("#diario").innerHTML = observaciones.length
-      ? observaciones.map((o) => `<li><div class="cuando">${hora(o.creado)}${o.motivo === "contado" ? " · 📝 me lo contaste" : ""}</div>${escapar(o.resumen)}
+      ? observaciones.map((o) => `<li><div class="cuando">${hora(o.creado)}${o.motivo === "contado" ? " · 📝 me lo contaste" : o.motivo === "aprendido" ? " · 🧠 me enseñaste qué era" : ""}</div>${escapar(o.resumen)}
           ${o.cambios?.length ? `<div class="cambios">${o.cambios.map(escapar).join(" · ")}</div>` : ""}</li>`).join("")
       : `<li class="mini">Aún no hay nada. Abre <a href="/camara">el modo cámara</a> en el móvil del cuarto.</li>`;
   } catch (e) {
     $("#diario").innerHTML = `<li class="mini">⚠️ ${escapar(e.message)}</li>`;
   }
 }
-$("#recargar").onclick = cargarDiario;
+$("#recargar").onclick = () => { cargarDiario(); cargarDudas(); cargarConocidos(); };
+
+// --- Cosas que la cámara no conoce: contéstale y aprende ---
+async function cargarDudas() {
+  try {
+    const { pendientes } = await api("/api/desconocidos");
+    $("#panelDudas").hidden = !pendientes.length;
+    $("#dudas").innerHTML = pendientes.map((p) => `
+      <div class="duda" data-id="${p.id}">
+        <img src="${escapar(p.recorte)}" alt="Lo que ha visto">
+        <div class="duda-cuerpo">
+          <div class="cuando">${hora(p.creado)} · ${escapar(p.ubicacion)}</div>
+          ${p.sugerencia ? `<div style="margin:4px 0">¿Es <strong>${escapar(p.sugerencia)}</strong>? <button class="si" data-nombre="${escapar(p.sugerencia)}">Sí</button></div>` : ""}
+          <form class="fila nombrar"><input type="text" placeholder="¿Qué es? (p. ej. mis llaves)" required><button>Guardar</button></form>
+          <div class="fila" style="margin-top:6px">
+            <button class="sec nada" type="button">No es nada</button>
+            <button class="sec ignorar" type="button">Ignorar</button>
+          </div>
+        </div>
+      </div>`).join("");
+  } catch (e) {
+    $("#panelDudas").hidden = false;
+    $("#dudas").innerHTML = `<p class="mini">⚠️ ${escapar(e.message)}</p>`;
+  }
+}
+
+async function contestar(tarjeta, respuesta) {
+  tarjeta.querySelectorAll("button,input").forEach((b) => (b.disabled = true));
+  try {
+    const r = await api("/api/desconocidos", { id: Number(tarjeta.dataset.id), respuesta });
+    tarjeta.innerHTML = `<p class="mini">✅ ${escapar(r.mensaje)}</p>`;
+    setTimeout(() => { cargarDudas(); cargarConocidos(); cargarDiario(); }, 1500);
+  } catch (e) {
+    tarjeta.querySelectorAll("button,input").forEach((b) => (b.disabled = false));
+    alert(e.message);
+  }
+}
+
+$("#dudas").addEventListener("click", (e) => {
+  const tarjeta = e.target.closest(".duda");
+  if (!tarjeta || e.target.tagName !== "BUTTON") return;
+  if (e.target.classList.contains("si")) contestar(tarjeta, e.target.dataset.nombre);
+  if (e.target.classList.contains("nada")) contestar(tarjeta, "__fondo__");
+  if (e.target.classList.contains("ignorar")) contestar(tarjeta, "__ignorar__");
+});
+$("#dudas").addEventListener("submit", (e) => {
+  e.preventDefault();
+  contestar(e.target.closest(".duda"), e.target.querySelector("input").value.trim());
+});
+
+// --- Objetos que conoce ---
+async function cargarConocidos() {
+  try {
+    const { objetos } = await api("/api/aprendidos?ligero=1");
+    const mios = objetos.filter((o) => o.nombre !== "__fondo__");
+    $("#conocidos").innerHTML = mios.length
+      ? mios.map((o) => `<span class="chip" title="${o.cuantos} ejemplos${o.texto ? " · pone: " + escapar(o.texto) : ""}">${escapar(o.nombre)}
+          <button class="olvidar" data-nombre="${escapar(o.nombre)}" title="Olvidar">×</button></span>`).join("")
+      : `<span class="mini">Todavía ninguno.</span>`;
+  } catch (e) {
+    $("#conocidos").innerHTML = `<span class="mini">⚠️ ${escapar(e.message)}</span>`;
+  }
+}
+$("#conocidos").addEventListener("click", async (e) => {
+  if (!e.target.classList.contains("olvidar")) return;
+  const nombre = e.target.dataset.nombre;
+  if (!confirm(`¿Olvidar cómo es ${nombre}?`)) return;
+  await api("/api/aprendidos", { olvidar: nombre }).catch((err) => alert(err.message));
+  cargarConocidos();
+});
+
 cargarDiario();
+cargarDudas();
+cargarConocidos();
 </script>
 </body>
 </html>

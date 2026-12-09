@@ -17,6 +17,8 @@ const rutas = {
   "/api/hablar": (await import("./api/hablar.js")).default,
   "/api/config": (await import("./api/config.js")).default,
   "/api/diario": (await import("./api/diario.js")).default,
+  "/api/aprendidos": (await import("./api/aprendidos.js")).default,
+  "/api/desconocidos": (await import("./api/desconocidos.js")).default,
 };
 const TIPOS = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
   ".json": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".md": "text/plain; charset=utf-8" };

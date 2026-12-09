@@ -14,7 +14,7 @@
   <p class="sub">Deja este móvil fijo, enchufado y mirando a la habitación. <a href="/">Ir al asistente</a></p>
 
   <section class="panel" id="config">
-    <p class="mini" style="margin-top:0">Di la palabra de activación, espera el pitido y pregunta ("¿dónde está el móvil?") o cuéntale algo ("he guardado el pasaporte en el primer cajón").</p>
+    <p class="mini" style="margin-top:0">Di la palabra de activación, espera el pitido y pregunta ("¿dónde está el móvil?") o cuéntale algo ("he guardado el pasaporte en el primer cajón"). Para enseñarle un objeto: "aprende esto" (o "aprende esto: mis llaves") y ponlo delante de la cámara.</p>
     <label>Palabra de activación si no usas Porcupine</label>
     <input id="palabra" type="text" value="oye casa">
     <label><input id="conVoz" type="checkbox" checked> Escuchar la palabra de activación</label>
@@ -33,12 +33,20 @@
     </div>
     <p id="modoVoz" class="mini" style="margin:10px 0 0"></p>
     <p id="ultimo" class="mini" style="margin:4px 0 0"></p>
+    <p id="conocidos" class="mini" style="margin:4px 0 0"></p>
     <div class="fila" style="margin-top:12px;flex-wrap:wrap">
+      <button id="ensenar" disabled>Enseñar objeto</button>
+      <button id="novedades" class="sec" disabled>Cosas nuevas</button>
       <button id="fotoYa" class="sec" disabled>Mirar ahora</button>
       <button id="apagarPantalla" class="sec" disabled>Pantalla negra</button>
       <button id="zonasBtn" class="sec">Zonas</button>
       <button id="borrarZonas" class="sec">Borrar zonas</button>
     </div>
+  </section>
+
+  <section class="panel" id="duda" hidden>
+    <strong>¿Qué es esto?</strong>
+    <img id="dudaImg" alt="Lo que he visto" style="display:block;margin-top:8px;width:160px;height:160px;border-radius:10px;object-fit:cover">
   </section>
 
   <section class="panel">

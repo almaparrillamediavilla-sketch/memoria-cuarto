@@ -10,3 +10,28 @@ create table if not exists observaciones (
 create index if not exists observaciones_creado_idx on observaciones (creado desc);
 -- Solo el servidor (con la service key) puede leer y escribir.
 alter table observaciones enable row level security;
+
+-- Objetos que le has enseñado: sus "huellas" (MobileNet) y el texto que llevan.
+create table if not exists aprendidos (
+  id bigint generated always as identity primary key,
+  nombre text not null unique,
+  ejemplos jsonb not null default '[]',
+  texto text,
+  creado timestamptz not null default now(),
+  actualizado timestamptz not null default now()
+);
+alter table aprendidos enable row level security;
+
+-- Cosas nuevas que la cámara ha visto y no sabe qué son (recorte pequeño + huella).
+create table if not exists desconocidos (
+  id bigint generated always as identity primary key,
+  creado timestamptz not null default now(),
+  ubicacion text,
+  recorte text,
+  embedding jsonb,
+  sugerencia text,
+  estado text not null default 'pendiente',
+  nombre text
+);
+create index if not exists desconocidos_estado_idx on desconocidos (estado, creado desc);
+alter table desconocidos enable row level security;

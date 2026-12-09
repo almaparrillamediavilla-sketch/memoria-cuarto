@@ -28,3 +28,11 @@ video { width:100%; border-radius:12px; background:#000; display:block; }
 label { color:var(--suave); font-size:.9rem; }
 #negro { position:fixed; inset:0; background:#000; z-index:10; display:none; color:#222; align-items:flex-end; justify-content:center; padding:24px; font-size:.8rem; }
 a { color:var(--acento); }
+.duda { display:flex; gap:12px; padding:10px 0; border-top:1px solid var(--borde); }
+.duda:first-child { border-top:0; }
+.duda img { width:96px; height:96px; border-radius:10px; object-fit:cover; flex:none; background:#000; }
+.duda-cuerpo { flex:1; min-width:0; }
+.duda button { padding:8px 12px; }
+.chips { display:flex; flex-wrap:wrap; gap:8px; }
+.chip { display:inline-flex; align-items:center; gap:4px; padding:4px 4px 4px 12px; border:1px solid var(--borde); border-radius:999px; }
+.chip .olvidar { background:transparent; color:var(--suave); padding:2px 8px; }

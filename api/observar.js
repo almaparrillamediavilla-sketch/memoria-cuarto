@@ -12,7 +12,7 @@ export default async function handler(req, res) {
     if (!Array.isArray(objetos)) return res.status(400).json({ error: "objetos debe ser una lista" });
     const limpios = objetos.slice(0, 50).map((o) => ({ nombre: String(o.nombre).slice(0, 60), ubicacion: String(o.ubicacion).slice(0, 100) }));
 
-    const anterior = (await ultimasObservaciones(200)).findLast((o) => o.motivo !== "contado");
+    const anterior = (await ultimasObservaciones(200)).findLast((o) => o.motivo !== "contado" && o.motivo !== "aprendido");
     const cambios = compararInventarios(anterior?.objetos, limpios);
     const resumen = limpios.length
       ? `Veo ${limpios.map((o) => `${o.nombre} ${o.ubicacion}`).join(", ")}.`
