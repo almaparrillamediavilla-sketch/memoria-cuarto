@@ -37,9 +37,30 @@ async function iniciarCamara() {
   video.srcObject = stream;
   await video.play();
   cam("Vigilando");
-  setInterval(comprobar, CADA_MS);
-  setTimeout(() => mirar("inicio"), 2000);
+  // Si Android corta la cámara (otra app, ahorro de energía…), se vuelve a abrir sola.
+  stream.getVideoTracks()[0].onended = () => reabrirCamara();
+  if (!iniciarCamara.yaArrancada) {
+    iniciarCamara.yaArrancada = true;
+    setInterval(comprobar, CADA_MS);
+    setTimeout(() => mirar("inicio"), 2000);
+  }
 }
+
+async function reabrirCamara() {
+  cam("Cámara cortada, reintentando…", "alerta");
+  anterior = null;
+  try { await iniciarCamara(); }
+  catch { setTimeout(reabrirCamara, 10_000); }
+}
+
+// Si la imagen se congela (vídeo parado), también se reabre.
+let ultimoTiempoVideo = 0, congelado = 0;
+setInterval(() => {
+  if (!video.srcObject) return;
+  congelado = video.currentTime === ultimoTiempoVideo ? congelado + 1 : 0;
+  ultimoTiempoVideo = video.currentTime;
+  if (congelado >= 3) { congelado = 0; video.srcObject.getTracks().forEach((t) => t.stop()); reabrirCamara(); }
+}, 20_000);
 
 function comprobar() {
   if (!video.videoWidth) return;
@@ -128,7 +149,14 @@ async function iniciarPorcupine(cfg) {
     ? { publicPath: "/porcupine/porcupine_params_es.pv", customWritePath: "pv_es" }
     : { publicPath: "/porcupine/porcupine_params.pv", customWritePath: "pv_en" };
   nombrePalabra = propia ? (cfg.palabra || "tu palabra") : "Jarvis";
-  porcupine = await PorcupineWeb.PorcupineWorker.create(cfg.picovoiceKey, [palabra], alDetectarPalabra, modelo);
+  porcupine = await PorcupineWeb.PorcupineWorker.create(cfg.picovoiceKey, [palabra], alDetectarPalabra, modelo, {
+    // Si el motor da un error mientras escucha, se reengancha al micrófono.
+    processErrorCallback: async (e) => {
+      console.error(e);
+      voz("Reiniciando escucha…", "alerta");
+      try { await WebVoiceProcessor.WebVoiceProcessor.reset(); await WebVoiceProcessor.WebVoiceProcessor.subscribe(porcupine); esperandoPalabra(); } catch {}
+    },
+  });
   await WebVoiceProcessor.WebVoiceProcessor.subscribe(porcupine);
   $("#modoVoz").textContent = `Porcupine · palabra: ${nombrePalabra}`;
   esperandoPalabra();
