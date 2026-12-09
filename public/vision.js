@@ -104,18 +104,6 @@ export function parecidoA(h, otras) {
   return m;
 }
 
-// ---------- Buscar mis objetos por toda la imagen ----------
-// Ventanas cuadradas de dos tamaños que recorren la imagen, más las zonas que has dibujado.
-export function ventanas(W, H, zonas = []) {
-  const res = [];
-  for (const f of [0.5, 0.33]) {
-    const l = Math.round(H * f), paso = Math.round(l / 2);
-    for (let y = 0; y + l <= H + 1; y += paso) for (let x = 0; x + l <= W + 1; x += paso) res.push([x, y, l, l]);
-  }
-  for (const z of zonas) res.push([z.x * W, z.y * H, z.w * W, z.h * H]);
-  return res;
-}
-
 // ---------- Leer letras (Tesseract) ----------
 let lector = null;
 function cargarScript(src) {

@@ -1,5 +1,5 @@
-// Objetos que el detector (COCO-SSD) sabe reconocer, en español.
-// Los que no están aquí (personas, muebles, vehículos…) se ignoran.
+// Objetos que el detector (YOLO, categorías de COCO) sabe reconocer, en español.
+// Los que no están aquí (personas, animales, muebles, vehículos…) se ignoran.
 export const OBJETOS = {
   backpack: "la mochila", umbrella: "el paraguas", handbag: "el bolso", tie: "la corbata",
   suitcase: "la maleta", frisbee: "el frisbee", "sports ball": "la pelota", skateboard: "el monopatín",
@@ -10,7 +10,7 @@ export const OBJETOS = {
   tv: "la tele", laptop: "el portátil", mouse: "el ratón", remote: "el mando",
   keyboard: "el teclado", "cell phone": "el móvil", book: "el libro", clock: "el reloj",
   vase: "el jarrón", scissors: "las tijeras", "teddy bear": "el peluche", "hair drier": "el secador",
-  toothbrush: "el cepillo de dientes", bicycle: "la bicicleta", cat: "el gato", dog: "el perro",
+  toothbrush: "el cepillo de dientes", bicycle: "la bicicleta",
 };
 
 // Otras formas de llamar a lo mismo (sin tildes, en singular).

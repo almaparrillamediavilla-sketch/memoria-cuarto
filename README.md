@@ -3,10 +3,11 @@
 Un móvil Android antiguo vigila tu habitación y reconoce los objetos. Después le preguntas, por voz o desde tu móvil: *"oye casa… ¿dónde está el móvil?"*. También le puedes contar dónde guardas las cosas: *"he guardado el pasaporte en el primer cajón"*.
 
 **Todo es gratis**, sin ninguna IA de pago:
-- La detección de objetos funciona **dentro del móvil** (TensorFlow.js). Normalmente solo se envía texto ("el móvil, en la mesilla"). La única imagen que sale del móvil es un **recorte pequeño (160 px) de un objeto que no conoce**, para preguntarte qué es; se guarda en tu Supabase privado, y **nunca si hay una persona en la imagen**.
+- La detección de objetos funciona **dentro del móvil**. Normalmente solo se envía texto ("el móvil, en la mesilla"). La única imagen que sale del móvil es un **recorte pequeño (160 px) de un objeto que no conoce**, para preguntarte qué es; se guarda en tu Supabase privado, y **nunca si hay una persona en la imagen**.
 - **Aprende tus propios objetos**: se los enseñas, lee lo que llevan escrito, y te pregunta por las cosas nuevas que ve. Cuanto más le contestas, mejor reconoce.
 - Las preguntas se entienden con reglas en español.
-- Las librerías (TensorFlow.js, COCO-SSD, MobileNet, Tesseract.js, Porcupine, todas Apache-2.0) se descargan de CDNs públicas gratuitas.
+- El detector es **YOLO11n** (Ultralytics, licencia AGPL-3.0, gratis para uso personal) y funciona en el navegador con ONNX Runtime Web. El modelo va en `public/modelos/yolo11n.onnx` (10 MB).
+- Las demás librerías (TensorFlow.js, MobileNet, Tesseract.js, ONNX Runtime, Porcupine) son de código abierto y se descargan de CDNs públicas gratuitas.
 - La web se aloja en Vercel y el diario se guarda en Supabase, los dos con plan gratuito.
 
 ```
@@ -20,7 +21,7 @@ Un móvil Android antiguo vigila tu habitación y reconoce los objetos. Después
 ```
 
 ## Qué reconoce y qué no
-- **De serie** reconoce unos 40 objetos comunes: móvil, portátil, teclado, ratón, mando, libro, taza, botella, mochila, bolso, maleta, paraguas, tijeras, reloj, peluche, planta… (lista en `public/objetos.js`).
+- **De serie** (YOLO) reconoce unos 40 objetos comunes: móvil, portátil, teclado, ratón, mando, libro, taza, botella, mochila, bolso, maleta, paraguas, tijeras, reloj, peluche, planta… (lista en `public/objetos.js`).
 - **Lo que le enseñes**: tu caja de Navidad, tu mochila, tus llaves… (ver *Enseñarle objetos*).
 - **Lo que le cuentes**: *"he dejado las gafas en la mesilla"*. Sirve para cualquier cosa, también para lo que va dentro de cajones y armarios, donde la cámara no ve.
 
@@ -37,6 +38,13 @@ Hay tres formas de que aprenda:
 3. **Saliendo de dudas.** Si algo se parece a un objeto que conoce, pero no está segura, te pregunta *"¿es tu taza azul?"*.
 
 Cada respuesta añade un ejemplo visto **desde donde está la cámara**, así que con el uso acierta más. Lo de *No es nada* también aprende: así deja de preguntar por sombras o por el fondo.
+
+**Cómo los busca:** no compara zonas ni la imagen entera, porque así confundía muebles con objetos. Solo mira:
+- los recuadros que encuentra YOLO,
+- el sitio donde vio cada objeto la última vez,
+- los sitios donde últimamente ha aparecido algo.
+
+Lo que está encima de una persona (algo que llevas en la mano) no se cuenta como "dejado" en ningún sitio.
 
 **Hasta dónde llega:**
 - Va bien con objetos de forma o color propios (una caja concreta, tu mochila, un peluche, una taza de un color).
@@ -145,6 +153,8 @@ lib/cerebro.js     reglas que entienden las frases en español
 lib/store.js       Supabase o archivo local
 public/camara.*    pantalla del móvil del cuarto (detección, zonas, voz, enseñar)
 public/vision.js   aprender objetos propios (MobileNet) y leer texto (Tesseract)
+public/yolo.js     detector YOLO11n en el navegador (ONNX Runtime Web)
+public/modelos/    el modelo yolo11n.onnx
 public/objetos.js  objetos reconocibles y sinónimos
 public/index.html  pantalla para preguntar
 public/porcupine/  aquí va tu palabra.ppn (opcional)

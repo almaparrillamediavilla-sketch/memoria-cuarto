@@ -1,6 +1,7 @@
 import { $, api, hablar, Reconocimiento, normalizar } from "/comun.js";
 import { OBJETOS } from "/objetos.js";
 import * as V from "/vision.js";
+import * as Y from "/yolo.js";
 
 // ---------- Ajustes ----------
 const CADA_MS = 1000;               // cada cuánto se compara la imagen
@@ -103,10 +104,11 @@ function comprobar() {
 
 // ---------- Detección de objetos (en el propio móvil, gratis) ----------
 async function cargarDetector() {
-  cam("Cargando detector de objetos…", "escucha");
+  cam("Cargando detector de objetos (YOLO)…", "escucha");
   await tf.ready();
-  // El modelo (unos 18 MB) se descarga de Google la primera vez y queda en caché.
-  detector = await cocoSsd.load({ base: "lite_mobilenet_v2" });
+  // YOLO11n (10 MB) se descarga la primera vez y queda en caché.
+  await Y.cargarYolo();
+  detector = { detect: Y.detectar };
   // Segundo modelo (MobileNet, ~5 MB) para aprender tus propios objetos.
   cam("Cargando memoria de tus objetos…", "escucha");
   try {
@@ -142,16 +144,26 @@ function ubicacion(caja) {
   return v || hz ? `${v}${v && hz ? " " : ""}${hz} de la imagen` : "en el centro de la imagen";
 }
 
+// Una pasada del detector. `crudo` son todos los recuadros (también personas y dudosos),
+// `objetos` solo los objetos de la lista con suficiente seguridad.
+// Lo que está encima de una persona (algo que llevas en la mano) no cuenta como "dejado" en ningún sitio.
 async function detectarUnaVez() {
-  const res = await detector.detect(video, 20, CONFIANZA);
-  return res.filter((d) => OBJETOS[d.class]).map((d) => ({ nombre: OBJETOS[d.class], ubicacion: ubicacion(d.bbox), bbox: d.bbox }));
+  const crudo = await detector.detect(video, 40, 0.25);
+  const personas = crudo.filter((d) => d.class === "person" && d.score >= 0.4).map((d) => d.bbox);
+  const objetos = crudo
+    .filter((d) => d.score >= CONFIANZA && OBJETOS[d.class] && !personas.some((p) => solape(d.bbox, p) > 0.5))
+    .map((d) => ({ nombre: OBJETOS[d.class], ubicacion: ubicacion(d.bbox), bbox: d.bbox }));
+  return { crudo, objetos };
 }
 
 // Mira 3 veces seguidas y se queda con lo que aparece al menos 2 veces (evita fallos sueltos).
+let ultimoCrudo = [];
 async function detectarEstable() {
   const vistas = [];
   for (let i = 0; i < 3; i++) {
-    vistas.push(await detectarUnaVez());
+    const { crudo, objetos } = await detectarUnaVez();
+    vistas.push(objetos);
+    ultimoCrudo = crudo;
     await new Promise((r) => setTimeout(r, 400));
   }
   const cuenta = new Map();
@@ -184,13 +196,44 @@ function dibujar(objetos = []) {
 }
 
 // ---------- Tus objetos: buscarlos por la imagen ----------
-async function buscarPropios() {
-  const lienzos = V.ventanas(video.videoWidth, video.videoHeight, zonas()).map((v) => V.recortar(video, v));
+// No se compara la imagen entera ni las zonas (eso confundía muebles con objetos): solo se miran
+//  - los recuadros que YOLO encuentra (cualquier cosa que parezca un objeto, aunque no sepa cuál),
+//  - y el sitio exacto donde vio cada uno de tus objetos la última vez.
+const cajasConocidas = () => JSON.parse(localStorage.getItem("cajas") || "{}"); // nombre → caja en proporción
+function recordarCaja(nombre, [x, y, w, h]) {
+  const c = cajasConocidas();
+  c[nombre] = [x / video.videoWidth, y / video.videoHeight, w / video.videoWidth, h / video.videoHeight];
+  localStorage.setItem("cajas", JSON.stringify(c));
+}
+const conMargen = ([x, y, w, h], m = 0.1) => [x - w * m, y - h * m, w * (1 + 2 * m), h * (1 + 2 * m)];
+// Sitios donde últimamente ha aparecido algo (aunque no supiera qué era): se vuelven a mirar.
+const sitios = () => JSON.parse(localStorage.getItem("sitios") || "[]");
+function recordarSitio([x, y, w, h]) {
+  const W = video.videoWidth, H = video.videoHeight;
+  localStorage.setItem("sitios", JSON.stringify([[x / W, y / H, w / W, h / H], ...sitios()].slice(0, 8)));
+}
+// La caja y, por si quedó grande o algo desplazada, versiones más pequeñas (centro y esquinas).
+function variantes([x, y, w, h], todas) {
+  const v = [[x, y, w, h], [x + w * 0.15, y + h * 0.15, w * 0.7, h * 0.7]];
+  if (todas) for (const [fx, fy] of [[0, 0], [0.3, 0], [0, 0.3], [0.3, 0.3]]) v.push([x + w * fx, y + h * fy, w * 0.7, h * 0.7]);
+  return v;
+}
+
+async function buscarPropios(crudo) {
+  const W = video.videoWidth, H = video.videoHeight;
+  const aPixeles = ([x, y, w, h]) => [x * W, y * H, w * W, h * H];
+  const candidatas = [
+    ...crudo.filter((d) => d.class !== "person").map((d) => d.bbox),
+    ...Object.values(cajasConocidas()).map(aPixeles).flatMap((c) => variantes(c, true)),
+    ...sitios().map(aPixeles).flatMap((c) => variantes(c, false)),
+  ].filter(([, , w, h]) => w * h < W * H * 0.25); // un objeto no ocupa media habitación
+  if (!candidatas.length) return [];
+  const lienzos = candidatas.map((c) => V.recortar(video, conMargen(c)));
   const hs = await V.huellas(lienzos);
   const mejores = new Map();
   hs.forEach((h, i) => {
     const c = V.clasificar(h);
-    if (V.esSeguro(c) && !(mejores.get(c.nombre)?.sim >= c.sim)) mejores.set(c.nombre, { sim: c.sim, bbox: lienzos[i].region });
+    if (V.esSeguro(c) && !(mejores.get(c.nombre)?.sim >= c.sim)) mejores.set(c.nombre, { sim: c.sim, bbox: candidatas[i] });
   });
   return [...mejores].map(([nombre, { bbox }]) => ({ nombre, ubicacion: ubicacion(bbox), bbox, propio: true }));
 }
@@ -224,7 +267,7 @@ function regionesCambiadas(gris, ref) {
       }
     }
     const area = (x1 - x0 + 1) * (y1 - y0 + 1);
-    if (n >= 8 && area / (W * H) <= 0.35) manchas.push({ n, caja: [x0, y0, x1 - x0 + 1, y1 - y0 + 1] });
+    if (n >= 8 && area / (W * H) <= 0.2) manchas.push({ n, caja: [x0, y0, x1 - x0 + 1, y1 - y0 + 1] });
   }
   const sx = video.videoWidth / W, sy = video.videoHeight / H;
   return manchas.sort((a, b) => b.n - a.n).slice(0, 3).map(({ caja: [x, y, w, h] }) => {
@@ -248,8 +291,9 @@ async function buscarDesconocidos(crudo, propios) {
     const ahora = V.recortar(video, r), antes = V.recortar(fotoRef, r);
     const [ha, hb] = await V.huellas([ahora, antes]);
     const ca = V.clasificar(ha), cb = V.clasificar(hb);
-    if (V.esSeguro(ca)) { vistos.push({ nombre: ca.nombre, ubicacion: ubicacion(r), bbox: ahora.region, propio: true }); continue; }
+    if (V.esSeguro(ca)) { vistos.push({ nombre: ca.nombre, ubicacion: ubicacion(r), bbox: r, propio: true }); continue; }
     if (ca.fondo >= V.SEGURO) continue;                 // es el fondo de siempre
+    recordarSitio(r);
     if (V.esSeguro(cb)) continue;                       // se ha ido algo que conozco; ya lo notará el inventario
     if (V.parecidoA(ha, [hb]) > 0.93) continue;         // apenas ha cambiado (sombras, reflejos)
     if (V.parecidoA(ha, recientes) > 0.92) continue;    // ya te lo he preguntado
@@ -276,11 +320,11 @@ async function mirar(motivo) {
   enviando = true; pendiente = false; ultimoEnvio = Date.now();
   cam("Mirando…", "escucha");
   try {
-    const objetos = await detectarEstable();
+    let objetos = await detectarEstable();
     let propios = [], nuevos = [];
     if (vision) {
-      const crudo = await detector.detect(video, 30, 0.35);
-      if (V.conoceAlgo()) propios = await buscarPropios();
+      const crudo = ultimoCrudo;
+      if (V.conoceAlgo()) propios = await buscarPropios(crudo);
       // Nunca se suben recortes si hay una persona en la imagen.
       if (grisReferencia && !crudo.some((d) => d.class === "person")) {
         const r = await buscarDesconocidos(crudo, propios);
@@ -288,6 +332,9 @@ async function mirar(motivo) {
         for (const v of r.vistos) if (!propios.some((p) => p.nombre === v.nombre)) propios.push(v);
       }
     }
+    // Si "la taza" que ve YOLO es en realidad "mi taza azul", gana tu nombre.
+    objetos = objetos.filter((o) => !propios.some((p) => o.bbox && solape(o.bbox, p.bbox) > 0.5));
+    for (const p of propios) recordarCaja(p.nombre, p.bbox);
     const todos = [...objetos, ...propios.filter((p) => !objetos.some((o) => o.nombre === p.nombre))];
     dibujar([...todos, ...nuevos]);
     const r = await api("/api/observar", { motivo, objetos: todos.map(({ nombre, ubicacion }) => ({ nombre, ubicacion })) });
