@@ -44,7 +44,7 @@ export function hablar(texto) {
 export const Reconocimiento = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 export const normalizar = (s) =>
-  s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9ñ ]/g, " ").replace(/\s+/g, " ").trim();
+  s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9ñ ]/g, " ").replace(/\s+/g, " ").trim();
 
 export function hora(iso) {
   const d = new Date(iso);
