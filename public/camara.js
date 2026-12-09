@@ -8,7 +8,8 @@ const CADA_MS = 1000;               // cada cuánto se compara la imagen
 const UMBRAL_PIXEL = 25;            // cuánto tiene que cambiar un píxel (0-255)
 const UMBRAL_ZONA = 0.02;           // % de píxeles cambiados para contar como movimiento
 const QUIETO_MS = 5000;             // espera a que la escena esté quieta antes de mirar
-const MIN_ENTRE_FOTOS_MS = 30_000;  // no mandar más de una foto cada 30 s
+const MIN_ENTRE_FOTOS_MS = 15_000;  // como mucho un vistazo completo cada 15 s
+const DIRECTO_MS = 1000;            // en directo: una detección por segundo (o lo que dé el móvil)
 const RUTINA_MS = 30 * 60_000;      // una foto cada 30 min aunque no pase nada
 const CONFIANZA = 0.5;              // seguridad mínima del detector (0-1)
 
@@ -51,6 +52,7 @@ async function iniciarCamara() {
   if (!iniciarCamara.yaArrancada) {
     iniciarCamara.yaArrancada = true;
     setInterval(comprobar, CADA_MS);
+    bucleDirecto();
     setTimeout(() => mirar("inicio"), 2000);
   }
 }
@@ -195,6 +197,27 @@ function dibujar(objetos = []) {
   }
 }
 
+// ---------- En directo: recuadros que siguen a los objetos ----------
+// Solo dibuja; lo que se apunta en el diario sale de los vistazos completos (mirar).
+// Se para con la pantalla negra o en segundo plano, para no gastar de más.
+let ultimosPropios = []; // tus objetos encontrados en el último vistazo completo
+async function bucleDirecto() {
+  for (;;) {
+    const t0 = performance.now();
+    const visible = document.visibilityState === "visible" && $("#negro").style.display !== "flex";
+    if (detector && video.videoWidth && visible && !enviando && !aprendiendo && !dibujandoZona) {
+      try {
+        const { objetos } = await detectarUnaVez();
+        const genericos = objetos.filter((o) => !ultimosPropios.some((p) => solape(o.bbox, p.bbox) > 0.5));
+        if (!enviando && !aprendiendo) dibujar([...genericos, ...ultimosPropios]);
+        const ms = Math.round(performance.now() - t0);
+        $("#directo").textContent = `● En directo · ${genericos.length + ultimosPropios.length} objeto(s) · ${ms} ms por imagen`;
+      } catch (e) { console.warn(e); }
+    } else if (!visible) $("#directo").textContent = "En directo en pausa (pantalla negra)";
+    await esperar(Math.max(250, DIRECTO_MS - (performance.now() - t0)));
+  }
+}
+
 // ---------- Tus objetos: buscarlos por la imagen ----------
 // No se compara la imagen entera ni las zonas (eso confundía muebles con objetos): solo se miran
 //  - los recuadros que YOLO encuentra (cualquier cosa que parezca un objeto, aunque no sepa cuál),
@@ -335,6 +358,7 @@ async function mirar(motivo) {
     // Si "la taza" que ve YOLO es en realidad "mi taza azul", gana tu nombre.
     objetos = objetos.filter((o) => !propios.some((p) => o.bbox && solape(o.bbox, p.bbox) > 0.5));
     for (const p of propios) recordarCaja(p.nombre, p.bbox);
+    ultimosPropios = propios;
     const todos = [...objetos, ...propios.filter((p) => !objetos.some((o) => o.nombre === p.nombre))];
     dibujar([...todos, ...nuevos]);
     const r = await api("/api/observar", { motivo, objetos: todos.map(({ nombre, ubicacion }) => ({ nombre, ubicacion })) });

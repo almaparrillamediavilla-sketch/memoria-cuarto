@@ -133,6 +133,7 @@ Sin Supabase, el diario se guarda en `data/diario.json`. Así el servidor puede 
 | `SEGURO`, `DUDA` (en `public/vision.js`) | Cuánto se tiene que parecer algo a lo que le enseñaste para darlo por bueno (0,82) o para preguntarte si es eso (0,72). |
 | `UMBRAL_ZONA`, `UMBRAL_PIXEL` | Sensibilidad al movimiento. |
 | `QUIETO_MS`, `MIN_ENTRE_FOTOS_MS`, `RUTINA_MS` | Cuándo y cada cuánto mira. |
+| `DIRECTO_MS` | Cada cuánto actualiza los recuadros en directo (por defecto 1 s). Con la pantalla negra se pausa. |
 
 ## Límites
 - De serie solo reconoce los objetos de la lista. El resto lo aprende si se lo enseñas, o lo recuerda si se lo cuentas.
