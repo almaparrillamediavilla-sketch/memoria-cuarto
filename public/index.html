@@ -18,15 +18,22 @@
     <form id="form" class="fila">
       <input id="pregunta" type="text" placeholder="¿Dónde está el móvil? / He guardado el pasaporte en…" autocomplete="off">
       <button id="micro" type="button" class="sec" title="Preguntar por voz">🎤</button>
+      <button id="adjuntar" type="button" class="sec" title="Añadir una foto (para enseñarle algo)">📷</button>
+      <input id="archivo" type="file" accept="image/*" capture="environment" hidden>
       <button id="enviar">Preguntar</button>
     </form>
+    <div id="adjunto" class="fila" hidden style="margin-top:10px">
+      <img id="adjuntoImg" alt="Foto adjunta" style="width:72px;height:72px;object-fit:cover;border-radius:8px">
+      <span class="mini">Foto adjunta. Dile qué es («esto son mis llaves») o pregúntale por ella.</span>
+      <button id="quitarAdjunto" type="button" class="sec">×</button>
+    </div>
     <p id="respuesta" class="respuesta" style="margin:14px 0 6px"></p>
     <label><input id="leer" type="checkbox"> Leer la respuesta en voz alta</label>
   </section>
 
   <section class="panel" id="panelDudas" hidden>
-    <strong>Cosas que no conozco</strong>
-    <p class="mini" style="margin:4px 0 10px">La cámara ha visto esto y no sabe qué es. Cada respuesta le enseña a reconocerlo.</p>
+    <strong>Preguntas de la cámara</strong>
+    <p class="mini" style="margin:4px 0 10px">Ha visto algo nuevo y no sabe bien qué es. Cada respuesta le enseña a reconocerlo.</p>
     <div id="dudas"></div>
   </section>
 
@@ -40,15 +47,18 @@
 
   <section class="panel">
     <strong>Objetos que le has enseñado</strong>
-    <p class="mini" style="margin:4px 0 8px">Para enseñarle uno nuevo, ponlo delante del móvil de la habitación y di «oye casa, aprende esto».</p>
+    <p class="mini" style="margin:4px 0 8px">Para enseñarle uno nuevo, ponlo delante del móvil de la habitación y di «oye casa, aprende esto», o hazle una foto con 📷 aquí arriba y escribe qué es.</p>
     <div id="conocidos" class="chips"><span class="mini">Cargando…</span></div>
   </section>
 </main>
 <script type="module">
-import { $, api, hablar, Reconocimiento, hora } from "/comun.js";
+import { $, api, hablar, Reconocimiento, hora, aJpeg, cargarImagen, conRecuadro, recortarCaja } from "/comun.js";
 
 $("#leer").checked = localStorage.getItem("leer") === "1";
 $("#leer").onchange = (e) => localStorage.setItem("leer", e.target.checked ? "1" : "0");
+
+const historial = []; // la conversación reciente, para que entienda "¿y el otro?"
+let foto = null, miniatura = null;
 
 async function preguntar(texto) {
   if (!texto.trim()) return;
@@ -56,16 +66,43 @@ async function preguntar(texto) {
   $("#respuesta").textContent = "Pensando…";
   $("#enviar").disabled = true;
   try {
-    const { respuesta, tipo } = await api("/api/hablar", { texto });
-    if (tipo === "nota") cargarDiario();
-    $("#respuesta").textContent = respuesta;
-    if ($("#leer").checked) hablar(respuesta);
+    const r = await api("/api/hablar", { texto, historial, ...(foto && { foto, miniatura }) });
+    if (r.tipo === "nota") cargarDiario();
+    if (r.aprendidos?.length || r.olvidados?.length) cargarConocidos();
+    $("#respuesta").textContent = r.respuesta + (r.aviso ? `\n\n(${r.aviso})` : "");
+    if ($("#leer").checked) hablar(r.respuesta);
+    historial.push({ texto }, { yo: true, texto: r.respuesta });
+    historial.splice(0, historial.length - 6);
+    $("#pregunta").value = "";
+    quitarFoto();
   } catch (e) {
     $("#respuesta").textContent = "⚠️ " + e.message;
   } finally {
     $("#enviar").disabled = false;
   }
 }
+
+// --- Foto adjunta (para enseñarle algo o preguntarle por ella) ---
+function quitarFoto() { foto = miniatura = null; $("#adjunto").hidden = true; $("#archivo").value = ""; }
+$("#adjuntar").onclick = () => $("#archivo").click();
+$("#quitarAdjunto").onclick = quitarFoto;
+$("#archivo").onchange = async (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  try {
+    const img = await cargarImagen(url);
+    foto = aJpeg(img, 1024, 0.8);
+    const W = img.naturalWidth, H = img.naturalHeight, l = Math.min(W, H) * 0.85;
+    miniatura = aJpeg(img, 320, 0.8, [(W - l) / 2, (H - l) / 2, l, l]);
+    $("#adjuntoImg").src = miniatura;
+    $("#adjunto").hidden = false;
+    $("#pregunta").focus();
+    if (!$("#pregunta").value) $("#pregunta").placeholder = "Esto es… / ¿Qué ves aquí?";
+  } catch { alert("No he podido abrir esa foto."); }
+  finally { URL.revokeObjectURL(url); }
+};
+
 $("#form").onsubmit = (e) => { e.preventDefault(); preguntar($("#pregunta").value); };
 
 if (Reconocimiento) {
@@ -94,16 +131,18 @@ async function cargarDiario() {
 }
 $("#recargar").onclick = () => { cargarDiario(); cargarDudas(); cargarConocidos(); };
 
-// --- Cosas que la cámara no conoce: contéstale y aprende ---
+// --- Preguntas de la cámara: contéstale y aprende ---
+let pendientes = [];
 async function cargarDudas() {
   try {
-    const { pendientes } = await api("/api/desconocidos");
+    ({ pendientes } = await api("/api/desconocidos"));
     $("#panelDudas").hidden = !pendientes.length;
     $("#dudas").innerHTML = pendientes.map((p) => `
       <div class="duda" data-id="${p.id}">
-        <img src="${escapar(p.recorte)}" alt="Lo que ha visto">
+        <img alt="Lo que ha visto" data-id="${p.id}">
         <div class="duda-cuerpo">
-          <div class="cuando">${hora(p.creado)} · ${escapar(p.ubicacion)}</div>
+          <div class="cuando">${hora(p.creado)}${p.ubicacion ? " · " + escapar(p.ubicacion) : ""}</div>
+          <div style="margin:4px 0">${escapar(p.pregunta || "He visto algo nuevo. ¿Qué es?")}</div>
           ${p.sugerencia ? `<div style="margin:4px 0">¿Es <strong>${escapar(p.sugerencia)}</strong>? <button class="si" data-nombre="${escapar(p.sugerencia)}">Sí</button></div>` : ""}
           <form class="fila nombrar"><input type="text" placeholder="¿Qué es? (p. ej. mis llaves)" required><button>Guardar</button></form>
           <div class="fila" style="margin-top:6px">
@@ -112,6 +151,12 @@ async function cargarDudas() {
           </div>
         </div>
       </div>`).join("");
+    // La foto con el recuadro de lo que pregunta (se dibuja aquí, en el navegador).
+    for (const p of pendientes) {
+      const img = $(`.duda img[data-id="${p.id}"]`);
+      if (p.recorte) img.src = await conRecuadro(p.recorte, p.caja).catch(() => p.recorte);
+      else img.remove();
+    }
   } catch (e) {
     $("#panelDudas").hidden = false;
     $("#dudas").innerHTML = `<p class="mini">⚠️ ${escapar(e.message)}</p>`;
@@ -121,7 +166,9 @@ async function cargarDudas() {
 async function contestar(tarjeta, respuesta) {
   tarjeta.querySelectorAll("button,input").forEach((b) => (b.disabled = true));
   try {
-    const r = await api("/api/desconocidos", { id: Number(tarjeta.dataset.id), respuesta });
+    const p = pendientes.find((x) => x.id === Number(tarjeta.dataset.id));
+    const recorte = respuesta.startsWith("__") ? null : await recortarCaja(p?.recorte, p?.caja).catch(() => null);
+    const r = await api("/api/desconocidos", { id: Number(tarjeta.dataset.id), respuesta, recorte });
     tarjeta.innerHTML = `<p class="mini">✅ ${escapar(r.mensaje)}</p>`;
     setTimeout(() => { cargarDudas(); cargarConocidos(); cargarDiario(); }, 1500);
   } catch (e) {
@@ -134,7 +181,7 @@ $("#dudas").addEventListener("click", (e) => {
   const tarjeta = e.target.closest(".duda");
   if (!tarjeta || e.target.tagName !== "BUTTON") return;
   if (e.target.classList.contains("si")) contestar(tarjeta, e.target.dataset.nombre);
-  if (e.target.classList.contains("nada")) contestar(tarjeta, "__fondo__");
+  if (e.target.classList.contains("nada")) contestar(tarjeta, "__nada__");
   if (e.target.classList.contains("ignorar")) contestar(tarjeta, "__ignorar__");
 });
 $("#dudas").addEventListener("submit", (e) => {
@@ -145,10 +192,9 @@ $("#dudas").addEventListener("submit", (e) => {
 // --- Objetos que conoce ---
 async function cargarConocidos() {
   try {
-    const { objetos } = await api("/api/aprendidos?ligero=1");
-    const mios = objetos.filter((o) => o.nombre !== "__fondo__");
+    const { objetos: mios } = await api("/api/aprendidos");
     $("#conocidos").innerHTML = mios.length
-      ? mios.map((o) => `<span class="chip" title="${o.cuantos} ejemplos${o.texto ? " · pone: " + escapar(o.texto) : ""}">${escapar(o.nombre)}
+      ? mios.map((o) => `<span class="chip" title="${escapar(o.descripcion || "")}${o.texto ? " · pone: " + escapar(o.texto) : ""}">${o.foto ? `<img src="${escapar(o.foto)}" alt="">` : ""}${escapar(o.nombre)}
           <button class="olvidar" data-nombre="${escapar(o.nombre)}" title="Olvidar">×</button></span>`).join("")
       : `<span class="mini">Todavía ninguno.</span>`;
   } catch (e) {
@@ -158,7 +204,7 @@ async function cargarConocidos() {
 $("#conocidos").addEventListener("click", async (e) => {
   if (!e.target.classList.contains("olvidar")) return;
   const nombre = e.target.dataset.nombre;
-  if (!confirm(`¿Olvidar cómo es ${nombre}?`)) return;
+  if (!confirm(`¿Olvidar ${nombre}?`)) return;
   await api("/api/aprendidos", { olvidar: nombre }).catch((err) => alert(err.message));
   cargarConocidos();
 });

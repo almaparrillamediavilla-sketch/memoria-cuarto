@@ -35,3 +35,17 @@ create table if not exists desconocidos (
 );
 create index if not exists desconocidos_estado_idx on desconocidos (estado, creado desc);
 alter table desconocidos enable row level security;
+
+-- Con Gemini: descripción y foto de tus objetos, preguntas con texto y recuadro, y las últimas fotos.
+alter table aprendidos add column if not exists descripcion text;
+alter table aprendidos add column if not exists foto text;
+alter table desconocidos add column if not exists pregunta text;
+alter table desconocidos add column if not exists descripcion text;
+alter table desconocidos add column if not exists caja jsonb;
+create table if not exists fotos (
+  id bigint generated always as identity primary key,
+  creado timestamptz not null default now(),
+  foto text not null
+);
+create index if not exists fotos_creado_idx on fotos (creado desc);
+alter table fotos enable row level security;

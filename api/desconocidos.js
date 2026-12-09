@@ -1,57 +1,44 @@
-// Cosas nuevas que la cámara ha visto y no sabe qué son (o de las que duda).
-// GET  /api/desconocidos                         → { pendientes: [{ id, creado, ubicacion, recorte, sugerencia }] }
-// POST /api/desconocidos { nuevo: { ubicacion, recorte, embedding, sugerencia } }  → la cámara apunta una duda
-// POST /api/desconocidos { id, respuesta }       → tú contestas: un nombre, "__fondo__" (no es nada) o "__ignorar__"
+// Cosas nuevas que la cámara ha visto y por las que te pregunta (las crea /api/observar con Gemini).
+// GET  /api/desconocidos                      → { pendientes: [{ id, creado, pregunta, ubicacion, recorte, caja, sugerencia }] }
+// POST /api/desconocidos { id, respuesta, recorte? } → tú contestas: un nombre, "__nada__" (no es nada) o "__ignorar__".
+//      `recorte`: la foto del objeto recortada (la hace el navegador), para que lo reconozca después.
 import { autorizado } from "../lib/auth.js";
-import { FONDO, actualizar, aprender, guardarObservacion, insertar, seleccionar } from "../lib/store.js";
-
-const MAX_PENDIENTES = 20;
+import { esImagen } from "../lib/gemini.js";
+import { actualizar, guardarAprendido, guardarObservacion, noEsNada, seleccionar } from "../lib/store.js";
 
 export default async function handler(req, res) {
   if (!autorizado(req, res)) return;
   try {
     if (req.method === "GET") {
       const pendientes = await seleccionar("desconocidos", {
-        donde: { estado: "pendiente" }, columnas: "id,creado,ubicacion,recorte,sugerencia", limite: MAX_PENDIENTES,
+        donde: { estado: "pendiente" }, columnas: "id,creado,pregunta,ubicacion,recorte,caja,sugerencia", limite: 20,
       });
       return res.status(200).json({ pendientes });
     }
     if (req.method !== "POST") return res.status(405).json({ error: "Usa GET o POST" });
-    const { nuevo, id, respuesta } = req.body || {};
-
-    if (nuevo) {
-      const pendientes = await seleccionar("desconocidos", { donde: { estado: "pendiente" }, columnas: "id", limite: MAX_PENDIENTES });
-      if (pendientes.length >= MAX_PENDIENTES) return res.status(200).json({ guardado: false, motivo: "Ya hay muchas preguntas pendientes" });
-      const { ubicacion, recorte, embedding, sugerencia } = nuevo;
-      if (typeof recorte !== "string" || !recorte.startsWith("data:image/jpeg") || recorte.length > 60_000) {
-        return res.status(400).json({ error: "Recorte no válido" });
-      }
-      const fila = await insertar("desconocidos", {
-        ubicacion: String(ubicacion || "").slice(0, 100), recorte, embedding,
-        sugerencia: sugerencia ? String(sugerencia).slice(0, 60) : null, estado: "pendiente",
-      });
-      return res.status(200).json({ guardado: true, id: fila?.id });
-    }
-
+    const { id, respuesta, recorte } = req.body || {};
     if (!id || !respuesta?.trim()) return res.status(400).json({ error: "Faltan id o respuesta" });
     const [fila] = await seleccionar("desconocidos", { donde: { id } });
     if (!fila) return res.status(404).json({ error: "No encuentro esa pregunta" });
     const r = respuesta.trim().slice(0, 60);
+    const lugar = fila.ubicacion ? ` ${fila.ubicacion}` : "";
 
     if (r === "__ignorar__") {
       await actualizar("desconocidos", { id }, { estado: "ignorado" });
       return res.status(200).json({ ok: true, mensaje: "Vale, lo dejo estar." });
     }
-    if (r === FONDO) {
-      if (fila.embedding) await aprender(FONDO, [fila.embedding]);
-      await actualizar("desconocidos", { id }, { estado: "resuelto", nombre: FONDO });
-      return res.status(200).json({ ok: true, mensaje: "Entendido, no era nada. Lo tendré en cuenta." });
+    if (r === "__nada__" || r === "__fondo__") {
+      await noEsNada(fila.descripcion || fila.sugerencia || `lo que vi${lugar}`);
+      await actualizar("desconocidos", { id }, { estado: "resuelto", nombre: "__nada__" });
+      return res.status(200).json({ ok: true, mensaje: "Entendido, no era nada. No te volveré a preguntar por eso." });
     }
-    const nombre = fila.embedding ? await aprender(r, [fila.embedding]) : r;
+    const nombre = await guardarAprendido({
+      nombre: r, descripcion: fila.descripcion || undefined, foto: esImagen(recorte, 80_000) ? recorte : undefined,
+    });
     await actualizar("desconocidos", { id }, { estado: "resuelto", nombre });
     await guardarObservacion({
-      motivo: "aprendido", resumen: `Me dijiste que lo que vi ${fila.ubicacion} era ${nombre}.`,
-      cambios: [], objetos: [{ nombre, ubicacion: fila.ubicacion }],
+      motivo: "aprendido", resumen: `Me dijiste que lo que vi${lugar} era ${nombre}.`,
+      cambios: [], objetos: [{ nombre, ubicacion: fila.ubicacion || "" }],
     });
     res.status(200).json({ ok: true, nombre, mensaje: `¡Gracias! Ya sé que es ${nombre}.` });
   } catch (e) {

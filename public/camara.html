@@ -14,7 +14,7 @@
   <p class="sub">Deja este móvil fijo, enchufado y mirando a la habitación. <a href="/">Ir al asistente</a></p>
 
   <section class="panel" id="config">
-    <p class="mini" style="margin-top:0">Di la palabra de activación, espera el pitido y pregunta ("¿dónde está el móvil?") o cuéntale algo ("he guardado el pasaporte en el primer cajón"). Para enseñarle un objeto: "aprende esto" (o "aprende esto: mis llaves") y ponlo delante de la cámara.</p>
+    <p class="mini" style="margin-top:0">Di la palabra de activación, espera el pitido y pregunta ("¿dónde está el móvil?") o cuéntale algo ("he guardado el pasaporte en el primer cajón"). Para enseñarle un objeto: "aprende esto" (o "aprende esto: mis llaves") y ponlo delante de la cámara. También puedes preguntarle por lo que ve: "¿qué hay encima de la mesa?".</p>
     <label>Palabra de activación si no usas Porcupine</label>
     <input id="palabra" type="text" value="oye casa">
     <label><input id="conVoz" type="checkbox" checked> Escuchar la palabra de activación</label>
@@ -31,9 +31,10 @@
       <span class="estado"><span id="puntoCam" class="punto"></span><span id="estadoCam">Cámara apagada</span></span>
       <span class="estado"><span id="puntoVoz" class="punto"></span><span id="estadoVoz">Voz apagada</span></span>
     </div>
-    <p id="modoVoz" class="mini" style="margin:10px 0 0"></p>
+    <p id="modoVista" class="mini" style="margin:10px 0 0"></p>
+    <p id="modoVoz" class="mini" style="margin:4px 0 0"></p>
     <p id="directo" class="mini" style="margin:4px 0 0;color:var(--ok)"></p>
-    <p id="ultimo" class="mini" style="margin:4px 0 0"></p>
+    <p id="ultimo" class="mini" style="margin:4px 0 0;white-space:pre-line"></p>
     <p id="conocidos" class="mini" style="margin:4px 0 0"></p>
     <div class="fila" style="margin-top:12px;flex-wrap:wrap">
       <button id="ensenar" disabled>Enseñar objeto</button>
@@ -47,7 +48,7 @@
 
   <section class="panel" id="duda" hidden>
     <strong>¿Qué es esto?</strong>
-    <img id="dudaImg" alt="Lo que he visto" style="display:block;margin-top:8px;width:160px;height:160px;border-radius:10px;object-fit:cover">
+    <img id="dudaImg" alt="Lo que he visto" style="display:block;margin-top:8px;width:100%;max-width:480px;border-radius:10px">
   </section>
 
   <section class="panel">
@@ -57,7 +58,6 @@
 </main>
 <div id="negro">Toca para volver · sigue funcionando</div>
 <!-- Librerías gratuitas desde la CDN jsDelivr (el navegador las guarda en caché) -->
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@picovoice/web-voice-processor@4.0.10/dist/iife/index.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@picovoice/porcupine-web@4.0.1/dist/iife/index.min.js"></script>
