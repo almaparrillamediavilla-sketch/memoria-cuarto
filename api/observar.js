@@ -75,7 +75,9 @@ export default async function handler(req, res) {
 
     const objetos = (r.objetos || []).slice(0, 60).map((o) => ({ nombre: corto(o.nombre, 60), ubicacion: corto(o.ubicacion, 120), caja: caja(o.box_2d) }))
       .filter((o) => o.nombre);
-    const cambios = anterior ? (r.cambios || []).map((c) => corto(c, 160)).filter(Boolean).slice(0, 20) : [];
+    let cambios = anterior ? (r.cambios || []).map((c) => corto(c, 160)).filter(Boolean).slice(0, 20) : [];
+    // Por si Gemini no lo dice: si la lista de objetos es distinta, se compara también a mano.
+    if (anterior && !r.oscuro && !cambios.length) cambios = aparecidos(anterior.objetos, objetos);
     const resumen = corto(r.resumen, 400) || (objetos.length ? `Veo ${objetos.map((o) => `${o.nombre} ${o.ubicacion}`).join(", ")}.` : "No veo objetos sueltos.");
 
     // A oscuras no se apunta nada (si no, parecería que han desaparecido todas las cosas).
@@ -99,6 +101,16 @@ export default async function handler(req, res) {
     console.error(e);
     res.status(e.cuota ? 429 : 500).json({ error: e.message, cuota: Boolean(e.cuota) });
   }
+}
+
+// Qué objetos han aparecido o desaparecido (solo por el nombre: el sitio lo describe Gemini con palabras distintas cada vez).
+const clave = (s) => String(s).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/^(el|la|los|las|un|una|mi|mis) /, "").trim();
+function aparecidos(antes = [], ahora = []) {
+  const a = new Set(antes.map((o) => clave(o.nombre))), b = new Set(ahora.map((o) => clave(o.nombre)));
+  return [
+    ...ahora.filter((o) => !a.has(clave(o.nombre))).map((o) => `ha aparecido ${o.nombre} ${o.ubicacion}`),
+    ...antes.filter((o) => !b.has(clave(o.nombre))).map((o) => `ya no veo ${o.nombre} ${o.ubicacion}`),
+  ];
 }
 
 // Formato antiguo: el móvil ya trae la lista de objetos (detector YOLO, sin Gemini).

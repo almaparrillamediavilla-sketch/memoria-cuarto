@@ -75,7 +75,7 @@ Si no pones la clave, funciona igualmente con el reconocimiento de voz de Chrome
 | `SUPABASE_URL` | la Project URL |
 | `SUPABASE_SERVICE_KEY` | la clave service_role |
 | `GEMINI_API_KEY` | la clave de Gemini |
-| `GEMINI_MODELO_VISTA`, `GEMINI_MODELO_CHAT` | opcional: otro modelo (por defecto `gemini-flash-lite-latest` para las fotos y `gemini-flash-latest` para hablar; si Google retira uno, elige otro solo) |
+| `GEMINI_MODELO_VISTA`, `GEMINI_MODELO_CHAT` | opcional: otro modelo (por defecto `gemini-flash-lite-latest` para todo, con `gemini-2.5-flash-lite` de reserva si está saturado; si Google retira uno, elige otro solo) |
 | `PICOVOICE_ACCESS_KEY` | la AccessKey de Picovoice |
 | `PALABRA_ACTIVACION` | tu palabra, si pusiste una propia (solo para mostrarla) |
 
