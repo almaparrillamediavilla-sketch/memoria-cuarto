@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memoria del cuarto</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icono.svg">
+<meta name="theme-color" content="#0e0f12">
+<link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+<main>
+  <h1>Memoria del cuarto</h1>
+  <p class="sub">Pregúntale dónde dejaste algo. <a href="/camara">Abrir modo cámara</a></p>
+
+  <section class="panel">
+    <form id="form" class="fila">
+      <input id="pregunta" type="text" placeholder="¿Dónde están mis llaves?" autocomplete="off">
+      <button id="micro" type="button" class="sec" title="Preguntar por voz">🎤</button>
+      <button id="enviar">Preguntar</button>
+    </form>
+    <p id="respuesta" class="respuesta" style="margin:14px 0 6px"></p>
+    <label><input id="leer" type="checkbox"> Leer la respuesta en voz alta</label>
+  </section>
+
+  <section class="panel">
+    <div class="fila" style="justify-content:space-between;margin-bottom:8px">
+      <strong>Lo último que ha visto</strong>
+      <button id="recargar" class="sec" type="button">Actualizar</button>
+    </div>
+    <ul id="diario" class="diario"><li class="mini">Cargando…</li></ul>
+  </section>
+</main>
+<script type="module">
+import { $, api, hablar, Reconocimiento, hora } from "/comun.js";
+
+$("#leer").checked = localStorage.getItem("leer") === "1";
+$("#leer").onchange = (e) => localStorage.setItem("leer", e.target.checked ? "1" : "0");
+
+async function preguntar(texto) {
+  if (!texto.trim()) return;
+  $("#pregunta").value = texto;
+  $("#respuesta").textContent = "Pensando…";
+  $("#enviar").disabled = true;
+  try {
+    const { respuesta } = await api("/api/preguntar", { pregunta: texto });
+    $("#respuesta").textContent = respuesta;
+    if ($("#leer").checked) hablar(respuesta);
+  } catch (e) {
+    $("#respuesta").textContent = "⚠️ " + e.message;
+  } finally {
+    $("#enviar").disabled = false;
+  }
+}
+$("#form").onsubmit = (e) => { e.preventDefault(); preguntar($("#pregunta").value); };
+
+if (Reconocimiento) {
+  $("#micro").onclick = () => {
+    const rec = new Reconocimiento();
+    rec.lang = "es-ES";
+    $("#micro").textContent = "…";
+    rec.onresult = (e) => preguntar(e.results[0][0].transcript);
+    rec.onend = () => ($("#micro").textContent = "🎤");
+    rec.start();
+  };
+} else $("#micro").hidden = true;
+
+function escapar(s) { const d = document.createElement("div"); d.textContent = s ?? ""; return d.innerHTML; }
+
+async function cargarDiario() {
+  try {
+    const { observaciones } = await api("/api/diario?limite=30");
+    $("#diario").innerHTML = observaciones.length
+      ? observaciones.map((o) => `<li><div class="cuando">${hora(o.creado)}</div>${escapar(o.resumen)}
+          ${o.cambios?.length ? `<div class="cambios">${o.cambios.map(escapar).join(" · ")}</div>` : ""}</li>`).join("")
+      : `<li class="mini">Aún no hay nada. Abre <a href="/camara">el modo cámara</a> en el móvil del cuarto.</li>`;
+  } catch (e) {
+    $("#diario").innerHTML = `<li class="mini">⚠️ ${escapar(e.message)}</li>`;
+  }
+}
+$("#recargar").onclick = cargarDiario;
+cargarDiario();
+</script>
+</body>
+</html>

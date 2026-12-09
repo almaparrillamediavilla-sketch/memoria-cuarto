@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cámara · Memoria del cuarto</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icono.svg">
+<link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+<main>
+  <h1>Modo cámara</h1>
+  <p class="sub">Deja este móvil fijo, enchufado y mirando a la habitación. <a href="/">Ir al asistente</a></p>
+
+  <section class="panel" id="config">
+    <label>Palabra de activación</label>
+    <input id="palabra" type="text" value="oye casa">
+    <p class="mini">Dila y luego tu pregunta, del tirón ("oye casa, ¿dónde están mis llaves?") o espera al pitido.</p>
+    <label><input id="conVoz" type="checkbox" checked> Escuchar la palabra de activación</label>
+    <div style="margin-top:12px"><button id="empezar">Empezar</button></div>
+  </section>
+
+  <section class="panel">
+    <video id="video" autoplay playsinline muted></video>
+    <div class="fila" style="justify-content:space-between;margin-top:12px;flex-wrap:wrap">
+      <span class="estado"><span id="puntoCam" class="punto"></span><span id="estadoCam">Cámara apagada</span></span>
+      <span class="estado"><span id="puntoVoz" class="punto"></span><span id="estadoVoz">Voz apagada</span></span>
+    </div>
+    <p id="ultimo" class="mini" style="margin:10px 0 0"></p>
+    <div class="fila" style="margin-top:12px;flex-wrap:wrap">
+      <button id="fotoYa" class="sec" disabled>Mirar ahora</button>
+      <button id="apagarPantalla" class="sec" disabled>Pantalla negra</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <strong>Respuesta</strong>
+    <p id="respuesta" class="respuesta" style="margin:8px 0 0"></p>
+  </section>
+</main>
+<div id="negro">Toca para volver · sigue funcionando</div>
+<script type="module" src="/camara.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "name": "memoria-cuarto",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Un móvil antiguo vigila la habitación y recuerda dónde están las cosas.",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0"
+  }
+}

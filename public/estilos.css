@@ -1,0 +1,30 @@
+:root { --fondo:#0e0f12; --panel:#181a20; --borde:#2a2d36; --texto:#eceef3; --suave:#9aa0ad; --acento:#7cc4ff; --ok:#6ee7a8; --alerta:#ffb86b; }
+* { box-sizing:border-box; }
+html,body { margin:0; background:var(--fondo); color:var(--texto); font:16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width:640px; margin:0 auto; padding:20px 16px 48px; }
+h1 { font-size:1.4rem; margin:0 0 4px; }
+.sub { color:var(--suave); margin:0 0 20px; font-size:.95rem; }
+.panel { background:var(--panel); border:1px solid var(--borde); border-radius:14px; padding:16px; margin-bottom:16px; }
+button { font:inherit; border:0; border-radius:10px; padding:12px 16px; background:var(--acento); color:#06121d; font-weight:600; cursor:pointer; }
+button.sec { background:transparent; color:var(--texto); border:1px solid var(--borde); font-weight:500; }
+button:disabled { opacity:.5; cursor:default; }
+input[type=text] { font:inherit; width:100%; padding:12px; border-radius:10px; border:1px solid var(--borde); background:#0b0c0f; color:var(--texto); }
+.fila { display:flex; gap:8px; align-items:center; }
+.fila > input { flex:1; }
+.respuesta { font-size:1.15rem; min-height:1.5em; white-space:pre-wrap; }
+.estado { display:inline-flex; align-items:center; gap:8px; font-weight:600; }
+.punto { width:10px; height:10px; border-radius:50%; background:var(--suave); }
+.punto.ok { background:var(--ok); box-shadow:0 0 8px var(--ok); }
+.punto.escucha { background:var(--acento); box-shadow:0 0 10px var(--acento); animation:latido 1s infinite; }
+.punto.alerta { background:var(--alerta); }
+@keyframes latido { 50% { transform:scale(1.5); } }
+ul.diario { list-style:none; padding:0; margin:0; }
+ul.diario li { padding:10px 0; border-top:1px solid var(--borde); }
+ul.diario li:first-child { border-top:0; }
+.cuando { color:var(--suave); font-size:.85rem; }
+.cambios { color:var(--acento); font-size:.92rem; margin-top:2px; }
+video { width:100%; border-radius:12px; background:#000; display:block; }
+.mini { color:var(--suave); font-size:.85rem; }
+label { color:var(--suave); font-size:.9rem; }
+#negro { position:fixed; inset:0; background:#000; z-index:10; display:none; color:#222; align-items:flex-end; justify-content:center; padding:24px; font-size:.8rem; }
+a { color:var(--acento); }
