@@ -47,10 +47,11 @@
   </section>
 </main>
 <div id="negro">Toca para volver · sigue funcionando</div>
-<script src="/vendor/tf.min.js"></script>
-<script src="/vendor/coco-ssd.min.js"></script>
-<script src="/vendor/web-voice-processor.min.js"></script>
-<script src="/vendor/porcupine-web.min.js"></script>
+<!-- Librerías gratuitas desde la CDN jsDelivr (el navegador las guarda en caché) -->
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@picovoice/web-voice-processor@4.0.10/dist/iife/index.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@picovoice/porcupine-web@4.0.1/dist/iife/index.min.js"></script>
 <script type="module" src="/camara.js"></script>
 </body>
 </html>

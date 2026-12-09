@@ -5,6 +5,7 @@ Un móvil Android antiguo vigila tu habitación y reconoce los objetos. Después
 **Todo es gratis**, sin ninguna IA de pago:
 - La detección de objetos funciona **dentro del móvil** (TensorFlow.js). **Las fotos nunca salen del móvil**: solo se envía el texto ("el móvil, en la mesilla").
 - Las preguntas se entienden con reglas en español.
+- Las librerías (TensorFlow.js, COCO-SSD, Porcupine, todas Apache-2.0) se descargan de CDNs públicas gratuitas.
 - La web se aloja en Vercel y el diario se guarda en Supabase, los dos con plan gratuito.
 
 ```
@@ -55,7 +56,7 @@ Si no pones la clave, funciona igualmente con el reconocimiento de voz de Chrome
 
 ### 4. El móvil del cuarto
 1. Abre `https://TU-WEB.vercel.app/camara` en **Chrome**. Te pedirá el código (`APP_TOKEN`).
-2. Pulsa **Empezar** y acepta los permisos de cámara y micrófono. La primera vez descarga el detector (unos 20 MB) y después queda guardado.
+2. Pulsa **Empezar** y acepta los permisos de cámara y micrófono. La primera vez descarga el detector (unos 20 MB, mejor con wifi) y después queda guardado.
 3. **Marca las zonas:** pulsa **Zonas** y arrastra el dedo sobre la imagen para marcar cada mueble (*"la mesilla"*, *"el escritorio"*, *"la estantería"*). Así te dirá "en la mesilla" en vez de "arriba a la izquierda de la imagen". Pulsa **Terminar zonas**.
 4. Menú ⋮ → *Añadir a pantalla de inicio*, para abrirlo como una app.
 5. Déjalo **enchufado** y fijo, mirando a donde sueles dejar las cosas.
@@ -117,8 +118,7 @@ lib/store.js       Supabase o archivo local
 public/camara.*    pantalla del móvil del cuarto (detección, zonas, voz)
 public/objetos.js  objetos reconocibles y sinónimos
 public/index.html  pantalla para preguntar
-public/vendor/     TensorFlow.js + COCO-SSD y Porcupine (Apache-2.0)
-public/porcupine/  modelos de Porcupine; aquí va tu palabra.ppn
+public/porcupine/  aquí va tu palabra.ppn (opcional)
 server.js          servidor local (lo mismo que Vercel)
 supabase.sql       tabla del diario
 ```

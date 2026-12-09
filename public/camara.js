@@ -95,7 +95,8 @@ function comprobar() {
 async function cargarDetector() {
   cam("Cargando detector de objetos…", "escucha");
   await tf.ready();
-  detector = await cocoSsd.load({ base: "lite_mobilenet_v2", modelUrl: "/vendor/ssdlite/model.json" });
+  // El modelo (unos 18 MB) se descarga de Google la primera vez y queda en caché.
+  detector = await cocoSsd.load({ base: "lite_mobilenet_v2" });
 }
 
 // Zonas que dibujas sobre la imagen: [{ nombre: "la mesilla", x, y, w, h }] en proporción 0-1
@@ -231,6 +232,8 @@ async function iniciarVoz() {
 }
 
 // --- Porcupine ---
+const MODELOS_PV = "https://raw.githubusercontent.com/Picovoice/porcupine/v4.0/lib/common";
+
 async function iniciarPorcupine(cfg) {
   voz("Cargando palabra de activación…", "escucha");
   const propia = (await fetch("/porcupine/palabra.ppn", { method: "HEAD" })).ok;
@@ -238,8 +241,8 @@ async function iniciarPorcupine(cfg) {
     ? { publicPath: "/porcupine/palabra.ppn", label: "propia", sensitivity: 0.6 }
     : { builtin: "Jarvis", sensitivity: 0.6 };
   const modelo = propia
-    ? { publicPath: "/porcupine/porcupine_params_es.pv", customWritePath: "pv_es" }
-    : { publicPath: "/porcupine/porcupine_params.pv", customWritePath: "pv_en" };
+    ? { publicPath: `${MODELOS_PV}/porcupine_params_es.pv`, customWritePath: "pv_es" }
+    : { publicPath: `${MODELOS_PV}/porcupine_params.pv`, customWritePath: "pv_en" };
   nombrePalabra = propia ? (cfg.palabra || "tu palabra") : "Jarvis";
   porcupine = await PorcupineWeb.PorcupineWorker.create(cfg.picovoiceKey, [palabra], alDetectarPalabra, modelo, {
     // Si el motor da un error mientras escucha, se reengancha al micrófono.
