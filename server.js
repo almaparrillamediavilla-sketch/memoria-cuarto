@@ -14,11 +14,12 @@ if (fs.existsSync(".env")) {
 
 const rutas = {
   "/api/observar": (await import("./api/observar.js")).default,
-  "/api/preguntar": (await import("./api/preguntar.js")).default,
+  "/api/hablar": (await import("./api/hablar.js")).default,
+  "/api/config": (await import("./api/config.js")).default,
   "/api/diario": (await import("./api/diario.js")).default,
 };
 const TIPOS = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
-  ".json": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml" };
+  ".json": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".md": "text/plain; charset=utf-8" };
 const PUBLICO = path.resolve("public");
 
 const servidor = http.createServer(async (req, res) => {

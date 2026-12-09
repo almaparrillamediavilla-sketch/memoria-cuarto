@@ -1,12 +1,14 @@
 # Memoria del cuarto
 
-Un móvil Android antiguo vigila tu habitación. Cuando algo cambia, Claude mira la foto y apunta en un diario qué objetos hay y dónde. Después le preguntas, por voz o desde tu móvil: *"oye casa, ¿dónde están mis llaves?"*.
+Un móvil Android antiguo vigila tu habitación. Cuando algo cambia, Claude mira la foto y apunta en un diario qué objetos hay y dónde. Después le preguntas, por voz o desde tu móvil: *"oye casa… ¿dónde están mis llaves?"*.
+
+También puedes **contarle y enseñarle cosas**: *"oye casa… mira, este es mi disco duro, lo guardo en el armario"*. Hace una foto en ese momento, lo apunta y a partir de ahí reconoce ese objeto por su nombre.
 
 ```
  Móvil del cuarto (Chrome)          Vercel                       Supabase
  ┌──────────────────────┐   foto   ┌──────────────────┐  texto  ┌──────────┐
  │ detecta movimiento   │ ───────▶ │ /api/observar    │ ──────▶ │ diario   │
- │ palabra "oye casa"   │ pregunta │ /api/preguntar   │ ◀────── │          │
+ │ palabra (Porcupine)  │ voz+foto │ /api/hablar      │ ◀────── │          │
  │ responde hablando    │ ◀─────── │   (Claude)       │         └──────────┘
  └──────────────────────┘          └──────────────────┘
  Tu móvil ── /  (chat + "lo último que ha visto")
@@ -35,11 +37,25 @@ En [console.anthropic.com](https://console.anthropic.com) → *API Keys* → cre
 | `SUPABASE_URL` | la Project URL |
 | `SUPABASE_SERVICE_KEY` | la clave service_role |
 
-3. *Deployments → Redeploy*. Tendrás una dirección del tipo `https://memoria-cuarto.vercel.app`.
+3. Para la palabra de activación (recomendado), añade también `PICOVOICE_ACCESS_KEY` (paso 3b).
+4. *Deployments → Redeploy*. Tendrás una dirección del tipo `https://memoria-cuarto.vercel.app`.
+
+### 3b. Palabra de activación con Porcupine (gratis)
+Porcupine detecta la palabra **dentro del móvil**: sin internet, sin pitidos y gastando poca batería. Solo cuando la oye, se escucha tu frase.
+1. Crea una cuenta en [console.picovoice.ai](https://console.picovoice.ai) y copia tu **AccessKey**. Ponla en Vercel como `PICOVOICE_ACCESS_KEY`.
+2. Con eso ya funciona con la palabra incluida **"Jarvis"**.
+3. Para usar una palabra propia en español (por ejemplo *"oye casa"*):
+   - En la consola de Picovoice → *Porcupine* → idioma **Spanish** → escribe la frase → *Train*.
+   - Descárgala para la plataforma **Web (WASM)**.
+   - Renombra el archivo `.ppn` a `palabra.ppn` y ponlo en `public/porcupine/`.
+   - Pon `PALABRA_ACTIVACION=oye casa` en Vercel, para que se muestre en pantalla.
+   - Vuelve a publicar.
+
+Sin `PICOVOICE_ACCESS_KEY` sigue funcionando con el plan B: el reconocimiento de voz de Chrome escuchando todo el rato. Usa más batería y datos, y suena algún pitido.
 
 ### 4. El móvil del cuarto
 1. Abre `https://TU-WEB.vercel.app/camara` en **Chrome**. Te pedirá el código (`APP_TOKEN`).
-2. Elige la palabra de activación (por defecto *"oye casa"*) y pulsa **Empezar**. Acepta los permisos de cámara y micrófono.
+2. Pulsa **Empezar**. Abajo verás qué palabra de activación está usando. Acepta los permisos de cámara y micrófono.
 3. Menú ⋮ → *Añadir a pantalla de inicio*, para abrirlo como una app.
 4. Déjalo **enchufado**, fijo (un soporte o pinza), mirando a la zona donde dejas las cosas.
 5. Ajustes de Android recomendados:
@@ -52,10 +68,16 @@ En [console.anthropic.com](https://console.anthropic.com) → *API Keys* → cre
 Abre `https://TU-WEB.vercel.app/` y pregunta escribiendo o con el micrófono 🎤. Ahí ves también el diario de lo último que ha visto. Funciona desde cualquier sitio.
 
 ## Cómo se usa
-- **"Oye casa, ¿dónde están mis llaves?"**: del tirón.
-- O **"oye casa"** → *pitido* → **"¿dónde dejé las gafas?"**.
-- **"Oye casa, ¿qué ha cambiado hoy en el escritorio?"**
-- **"Oye casa, ¿en qué cajón metí el pasaporte?"**: no ve dentro de los cajones, pero sí apunta en cuál metiste algo.
+Di la palabra → *pitido* → habla. Puedes preguntar o contarle algo:
+
+- **Preguntar:**
+  - *"¿Dónde están mis llaves?"*
+  - *"¿Qué ha cambiado hoy en el escritorio?"*
+  - *"¿Dónde guardé el pasaporte?"*
+- **Enseñar:** pon el objeto delante de la cámara y di *"mira, estos son los cascos de mi hermano, los dejo en la estantería"*. Hace una foto, lo apunta y a partir de ahí reconoce esos cascos por su nombre.
+- **Contar:** *"he metido el pasaporte en la caja azul del armario"*. Útil para lo que va dentro de cajones o armarios, que la cámara no ve. También puedes escribirlo desde tu móvil.
+
+Lo que le cuentas aparece en el diario con 📝.
 
 ## Cuánto cuesta
 - Vercel y Supabase: gratis con este uso.
@@ -84,19 +106,23 @@ En `public/camara.js`, arriba del todo:
 | `MIN_ENTRE_FOTOS_MS`, `RUTINA_MS` | Frecuencia máxima de fotos y foto de rutina. |
 
 ## Límites conocidos
-- La palabra de activación usa el reconocimiento de voz de Chrome. Necesita internet y en algunos móviles suena un pequeño pitido cada vez que se reinicia la escucha. Si molesta, la mejora es [Porcupine](https://picovoice.ai/platform/porcupine/), que detecta la palabra sin internet y permite crear palabras propias.
-- No ve lo que está fuera de plano ni dentro de cajones o armarios.
+- Después de la palabra, tu frase se transcribe con el reconocimiento de voz de Chrome, así que necesita internet.
+- El plan gratuito de Picovoice es para uso personal y tiene límite de dispositivos activos. Para un móvil sobra.
+- No ve lo que está fuera de plano ni dentro de cajones: para eso, cuéntaselo.
 - Con poca luz, describe peor. Una lamparita tenue ayuda.
 
 ## Archivos
 ```
 api/observar.js    recibe la foto → Claude la describe → se guarda el texto
-api/preguntar.js   pregunta + diario → Claude responde
+api/hablar.js      lo que dices (+ foto del momento) → Claude responde o lo apunta
+api/config.js      clave de Picovoice para el navegador
 api/diario.js      últimas observaciones
 lib/claude.js      instrucciones (prompts) para Claude y modo demo
 lib/store.js       Supabase o archivo local
 public/camara.*    pantalla del móvil del cuarto
 public/index.html  pantalla para preguntar
+public/vendor/     Porcupine (Apache-2.0)
+public/porcupine/  modelos de Porcupine; aquí va tu palabra.ppn
 server.js          servidor local (lo mismo que Vercel)
 supabase.sql       tabla del diario
 ```

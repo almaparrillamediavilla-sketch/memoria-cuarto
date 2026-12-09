@@ -12,11 +12,11 @@
 <body>
 <main>
   <h1>Memoria del cuarto</h1>
-  <p class="sub">Pregúntale dónde dejaste algo. <a href="/camara">Abrir modo cámara</a></p>
+  <p class="sub">Pregúntale dónde dejaste algo o cuéntale dónde lo guardas. <a href="/camara">Abrir modo cámara</a></p>
 
   <section class="panel">
     <form id="form" class="fila">
-      <input id="pregunta" type="text" placeholder="¿Dónde están mis llaves?" autocomplete="off">
+      <input id="pregunta" type="text" placeholder="¿Dónde están mis llaves? / He guardado el pasaporte en…" autocomplete="off">
       <button id="micro" type="button" class="sec" title="Preguntar por voz">🎤</button>
       <button id="enviar">Preguntar</button>
     </form>
@@ -44,7 +44,8 @@ async function preguntar(texto) {
   $("#respuesta").textContent = "Pensando…";
   $("#enviar").disabled = true;
   try {
-    const { respuesta } = await api("/api/preguntar", { pregunta: texto });
+    const { respuesta, tipo } = await api("/api/hablar", { texto });
+    if (tipo === "nota") cargarDiario();
     $("#respuesta").textContent = respuesta;
     if ($("#leer").checked) hablar(respuesta);
   } catch (e) {
@@ -72,7 +73,7 @@ async function cargarDiario() {
   try {
     const { observaciones } = await api("/api/diario?limite=30");
     $("#diario").innerHTML = observaciones.length
-      ? observaciones.map((o) => `<li><div class="cuando">${hora(o.creado)}</div>${escapar(o.resumen)}
+      ? observaciones.map((o) => `<li><div class="cuando">${hora(o.creado)}${o.motivo === "contado" ? " · 📝 me lo contaste" : ""}</div>${escapar(o.resumen)}
           ${o.cambios?.length ? `<div class="cambios">${o.cambios.map(escapar).join(" · ")}</div>` : ""}</li>`).join("")
       : `<li class="mini">Aún no hay nada. Abre <a href="/camara">el modo cámara</a> en el móvil del cuarto.</li>`;
   } catch (e) {

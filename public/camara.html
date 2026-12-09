@@ -14,9 +14,9 @@
   <p class="sub">Deja este móvil fijo, enchufado y mirando a la habitación. <a href="/">Ir al asistente</a></p>
 
   <section class="panel" id="config">
-    <label>Palabra de activación</label>
+    <p class="mini" style="margin-top:0">Di la palabra de activación, espera el pitido y luego pregunta ("¿dónde están mis llaves?") o cuéntale algo enseñándoselo a la cámara ("mira, este es mi disco duro, lo guardo en el armario").</p>
+    <label>Palabra de activación si no usas Porcupine</label>
     <input id="palabra" type="text" value="oye casa">
-    <p class="mini">Dila y luego tu pregunta, del tirón ("oye casa, ¿dónde están mis llaves?") o espera al pitido.</p>
     <label><input id="conVoz" type="checkbox" checked> Escuchar la palabra de activación</label>
     <div style="margin-top:12px"><button id="empezar">Empezar</button></div>
   </section>
@@ -27,7 +27,8 @@
       <span class="estado"><span id="puntoCam" class="punto"></span><span id="estadoCam">Cámara apagada</span></span>
       <span class="estado"><span id="puntoVoz" class="punto"></span><span id="estadoVoz">Voz apagada</span></span>
     </div>
-    <p id="ultimo" class="mini" style="margin:10px 0 0"></p>
+    <p id="modoVoz" class="mini" style="margin:10px 0 0"></p>
+    <p id="ultimo" class="mini" style="margin:4px 0 0"></p>
     <div class="fila" style="margin-top:12px;flex-wrap:wrap">
       <button id="fotoYa" class="sec" disabled>Mirar ahora</button>
       <button id="apagarPantalla" class="sec" disabled>Pantalla negra</button>
@@ -40,6 +41,8 @@
   </section>
 </main>
 <div id="negro">Toca para volver · sigue funcionando</div>
+<script src="/vendor/web-voice-processor.min.js"></script>
+<script src="/vendor/porcupine-web.min.js"></script>
 <script type="module" src="/camara.js"></script>
 </body>
 </html>

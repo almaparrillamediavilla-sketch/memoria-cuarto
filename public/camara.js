@@ -67,16 +67,19 @@ function comprobar() {
   else if (!pendiente && !enviando) cam("Vigilando");
 }
 
+function capturar() {
+  grande.width = ANCHO_FOTO;
+  grande.height = Math.round(ANCHO_FOTO * video.videoHeight / video.videoWidth);
+  grande.getContext("2d").drawImage(video, 0, 0, grande.width, grande.height);
+  return grande.toDataURL("image/jpeg", 0.75);
+}
+
 async function mirar(motivo) {
   if (enviando || !video.videoWidth) return;
   enviando = true; pendiente = false; ultimoEnvio = Date.now();
   cam("Mirando…", "escucha");
   try {
-    grande.width = ANCHO_FOTO;
-    grande.height = Math.round(ANCHO_FOTO * video.videoHeight / video.videoWidth);
-    grande.getContext("2d").drawImage(video, 0, 0, grande.width, grande.height);
-    const imagen = grande.toDataURL("image/jpeg", 0.75);
-    const r = await api("/api/observar", { imagen, motivo });
+    const r = await api("/api/observar", { imagen: capturar(), motivo });
     const hora = new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
     $("#ultimo").textContent = `${hora} · ${r.guardada ? "Apuntado" : "Sin cambios"} · ${r.resumen}`;
     cam("Vigilando");
@@ -88,9 +91,11 @@ async function mirar(motivo) {
   }
 }
 
-// ---------- Palabra de activación y preguntas por voz ----------
-let rec, estado = "apagado", temporizador;
-let ctxAudio;
+// ---------- Palabra de activación y voz ----------
+// Con PICOVOICE_ACCESS_KEY: Porcupine detecta la palabra (sin internet, sin pitidos),
+// y luego Chrome transcribe solo la frase que dices después.
+// Sin ella: Chrome escucha todo el rato y busca la palabra en el texto (plan B).
+let ctxAudio, nombrePalabra = "", ocupado = false, porcupine = null;
 function pitido(frec = 880) {
   ctxAudio ??= new AudioContext();
   const o = ctxAudio.createOscillator(), g = ctxAudio.createGain();
@@ -98,69 +103,134 @@ function pitido(frec = 880) {
   o.connect(g).connect(ctxAudio.destination);
   o.start(); o.stop(ctxAudio.currentTime + 0.15);
 }
+const esperandoPalabra = () => voz(`Di "${nombrePalabra}"`);
 
-function iniciarVoz() {
+async function iniciarVoz() {
   if (!Reconocimiento) return voz("Este navegador no reconoce voz (usa Chrome)", "alerta");
-  const palabra = normalizar($("#palabra").value || "oye casa");
-  rec = new Reconocimiento();
+  let cfg = {};
+  try { cfg = await api("/api/config"); } catch {}
+  if (cfg.picovoiceKey && window.PorcupineWeb) {
+    try { return await iniciarPorcupine(cfg); }
+    catch (e) { console.error(e); var fallo = e.message; }
+  }
+  iniciarChrome();
+  if (fallo) $("#modoVoz").textContent += ` · ⚠️ Porcupine no arrancó: ${fallo}`;
+}
+
+// --- Porcupine ---
+async function iniciarPorcupine(cfg) {
+  voz("Cargando palabra de activación…", "escucha");
+  const propia = (await fetch("/porcupine/palabra.ppn", { method: "HEAD" })).ok;
+  const palabra = propia
+    ? { publicPath: "/porcupine/palabra.ppn", label: "propia", sensitivity: 0.6 }
+    : { builtin: "Jarvis", sensitivity: 0.6 };
+  const modelo = propia
+    ? { publicPath: "/porcupine/porcupine_params_es.pv", customWritePath: "pv_es" }
+    : { publicPath: "/porcupine/porcupine_params.pv", customWritePath: "pv_en" };
+  nombrePalabra = propia ? (cfg.palabra || "tu palabra") : "Jarvis";
+  porcupine = await PorcupineWeb.PorcupineWorker.create(cfg.picovoiceKey, [palabra], alDetectarPalabra, modelo);
+  await WebVoiceProcessor.WebVoiceProcessor.subscribe(porcupine);
+  $("#modoVoz").textContent = `Porcupine · palabra: ${nombrePalabra}`;
+  esperandoPalabra();
+}
+
+async function alDetectarPalabra() {
+  if (ocupado) return;
+  ocupado = true;
+  await WebVoiceProcessor.WebVoiceProcessor.unsubscribe(porcupine); // suelta el micro para Chrome
+  pitido();
+  voz("Te escucho…", "escucha");
+  const texto = await escucharUnaFrase();
+  if (texto) await hablarConAsistente(texto);
+  else pitido(440);
+  await WebVoiceProcessor.WebVoiceProcessor.subscribe(porcupine);
+  esperandoPalabra();
+  ocupado = false;
+}
+
+function escucharUnaFrase() {
+  return new Promise((ok) => {
+    const rec = new Reconocimiento();
+    rec.lang = "es-ES";
+    rec.continuous = false;
+    rec.interimResults = false;
+    let texto = "";
+    const corte = setTimeout(() => rec.abort(), 12000);
+    rec.onresult = (e) => (texto = e.results[0][0].transcript);
+    rec.onend = () => { clearTimeout(corte); ok(texto.trim()); };
+    rec.onerror = () => {};
+    try { rec.start(); } catch { ok(""); }
+  });
+}
+
+// --- Plan B: Chrome escuchando siempre ---
+function iniciarChrome() {
+  nombrePalabra = $("#palabra").value.trim() || "oye casa";
+  const palabra = normalizar(nombrePalabra);
+  $("#modoVoz").textContent = `Reconocimiento de Chrome · palabra: ${nombrePalabra}`;
+  const rec = new Reconocimiento();
   rec.lang = "es-ES";
   rec.continuous = true;
   rec.interimResults = false;
+  let escuchando = false, temporizador;
 
-  rec.onresult = (e) => {
+  rec.onresult = async (e) => {
     for (let i = e.resultIndex; i < e.results.length; i++) {
-      if (!e.results[i].isFinal) continue;
-      const dicho = normalizar(e.results[i][0].transcript);
-      if (estado === "esperando") {
+      if (!e.results[i].isFinal || ocupado) continue;
+      const original = e.results[i][0].transcript;
+      const dicho = normalizar(original);
+      let frase = null;
+      if (escuchando) frase = original;
+      else {
         const pos = dicho.indexOf(palabra);
         if (pos < 0) continue;
         const resto = dicho.slice(pos + palabra.length).trim();
-        if (resto.split(" ").length >= 2) return preguntar(resto);
-        estado = "escuchando";
-        pitido();
-        voz("Te escucho…", "escucha");
-        clearTimeout(temporizador);
-        temporizador = setTimeout(() => { estado = "esperando"; voz(`Di "${$("#palabra").value}"`); }, 8000);
-      } else if (estado === "escuchando" && dicho) {
-        clearTimeout(temporizador);
-        return preguntar(dicho);
+        if (resto.split(" ").length >= 2) frase = resto;
+        else {
+          escuchando = true;
+          pitido();
+          voz("Te escucho…", "escucha");
+          clearTimeout(temporizador);
+          temporizador = setTimeout(() => { escuchando = false; esperandoPalabra(); }, 8000);
+          continue;
+        }
       }
+      clearTimeout(temporizador);
+      escuchando = false;
+      ocupado = true;
+      rec.stop();
+      await hablarConAsistente(frase);
+      ocupado = false;
+      esperandoPalabra();
+      try { rec.start(); } catch {}
     }
   };
   rec.onerror = (e) => {
-    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-      estado = "apagado";
-      voz("Sin permiso de micrófono", "alerta");
-    }
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") voz("Sin permiso de micrófono", "alerta");
   };
-  // Chrome corta el reconocimiento cada cierto tiempo: lo volvemos a lanzar.
-  rec.onend = () => {
-    if (estado === "esperando" || estado === "escuchando") setTimeout(() => { try { rec.start(); } catch {} }, 300);
-  };
-  estado = "esperando";
-  voz(`Di "${$("#palabra").value}"`);
+  // Chrome corta la escucha cada cierto tiempo: se vuelve a lanzar.
+  rec.onend = () => { if (!ocupado) setTimeout(() => { try { rec.start(); } catch {} }, 300); };
+  esperandoPalabra();
   rec.start();
 }
 
-async function preguntar(texto) {
-  estado = "pensando";
-  try { rec.stop(); } catch {}
+// --- Hablar con el asistente (pregunta o algo que le cuentas/enseñas) ---
+async function hablarConAsistente(texto) {
   pitido(660);
   voz("Pensando…", "escucha");
   $("#respuesta").textContent = `«${texto}»`;
   let respuesta;
   try {
-    ({ respuesta } = await api("/api/preguntar", { pregunta: texto }));
+    const imagen = video.videoWidth ? capturar() : undefined; // por si le estás enseñando algo
+    const r = await api("/api/hablar", { texto, imagen });
+    respuesta = r.respuesta;
+    if (r.tipo === "nota") $("#ultimo").textContent = "📝 Apuntado lo que me has contado";
   } catch (e) {
     respuesta = "Lo siento, no he podido contestar. " + e.message;
   }
   $("#respuesta").textContent = `«${texto}»\n\n${respuesta}`;
-  estado = "hablando";
   voz("Hablando…", "escucha");
   await hablar(respuesta);
-  estado = "esperando";
-  voz(`Di "${$("#palabra").value}"`);
-  try { rec.start(); } catch {}
 }
 
 // ---------- Arranque ----------
